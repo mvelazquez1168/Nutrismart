@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "verificar:7700": "tsx verificacion/verificar-regla-7700.ts",
-    "verificar:calculadora": "node verificacion/verificar-calculadora.mjs"
+    "verificar:calculadora": "node verificacion/verificar-calculadora.mjs",
+    "verificar:lab2": "node verificacion/verificar-lab2.mjs"
   },
   "dependencies": {
     "@nutrismart/design-system": "*",
