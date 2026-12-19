@@ -18,6 +18,7 @@ import { esUuid } from '../pacientes/validacion.js'
 import { resolverAlcance } from '../pacientes/acceso.js'
 import { llamarClaude, IaNoDisponibleError } from '../ia/cliente.js'
 import {
+  leerFilasBuscables,
   leerGrupos,
   macrosDePorciones,
   resolverAlimento,
@@ -1098,10 +1099,22 @@ export async function registerRegistroDieteticoRoutes(app: FastifyInstance): Pro
        * porciones se multiplican por los valores de `grupo_intercambio` y se
        * suma. El numero sale de la base.
        */
-      const grupos = await leerGrupos(ctx.tenantId)
+      /*
+       * Los grupos y las filas buscables se leen UNA vez y se reparten entre
+       * todos los alimentos del tiempo de comida (DIET-1). Antes cada
+       * `resolverAlimento` hacia su propia consulta; ahora la regla de
+       * emparejamiento compara palabras sobre el catalogo entero, y repetir
+       * esa lectura por alimento seria pagarla seis o siete veces por fila.
+       */
+      const [grupos, filasBuscables] = await Promise.all([
+        leerGrupos(ctx.tenantId),
+        leerFilasBuscables(ctx.tenantId),
+      ])
       const resueltos: AlimentoResuelto[] = []
       for (const p of partidos) {
-        resueltos.push(await resolverAlimento(ctx.tenantId, p.alimento, p.cantidad, grupos))
+        resueltos.push(
+          await resolverAlimento(ctx.tenantId, p.alimento, p.cantidad, grupos, filasBuscables),
+        )
       }
 
       const encontrados = resueltos.filter((r) => r.encontrado)

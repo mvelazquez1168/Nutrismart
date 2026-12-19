@@ -18,7 +18,8 @@
     "verificar:labs-pdf": "tsx src/laboratorios/verificar-pdf.ts",
     "verificar:correos": "tsx src/email/verificar.ts",
     "seed": "tsx src/seed.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "verificar:busqueda": "tsx src/dietetico/verificar-busqueda.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",

@@ -29,6 +29,7 @@
  * no saber.
  */
 import { pool } from '../db.js'
+import { elegirEquivalencia, type FilaBuscable } from './busqueda.js'
 
 export interface GrupoIntercambio {
   nombre: string
@@ -150,6 +151,18 @@ interface FilaEquivalencia {
   porciones_json: PorcionDeGrupo[]
 }
 
+/**
+ * Una fila con TODO lo que la busqueda mira — DIET-1.
+ *
+ * `sinonimos` llega de la migracion 066; `grupo` y `propio` del join, para que
+ * la decision no tenga que volver a preguntar por ellos.
+ */
+export interface FilaEquivalenciaBuscable extends FilaEquivalencia, FilaBuscable {
+  sinonimos: string[]
+  grupo: string | null
+  propio: boolean
+}
+
 function aEquivalencia(f: FilaEquivalencia): Equivalencia {
   return {
     alimento: f.alimento,
@@ -161,64 +174,58 @@ function aEquivalencia(f: FilaEquivalencia): Equivalencia {
 }
 
 /**
- * Busca el alimento, en tres pasos y en este orden.
+ * Busca el alimento en la lista de intercambios.
  *
- * 1. Exacto, sin acentos ni mayusculas.
- * 2. Contenido **con cobertura**: «arroz blanco cocido» encuentra «arroz
- *    blanco». Ver abajo por que la cobertura no es opcional.
- * 3. Parecido por trigramas, con un umbral alto.
+ * ## Como empareja
  *
- * El umbral de 0.45 no es arbitrario y conviene saber de que lado se equivoca:
- * es lo bastante alto para que «natilla» no encuentre «mantequilla», y eso
- * significa que ante la duda **no encuentra** en vez de encontrar mal. Para un
- * calculo clinico, un «no encontrado» que el profesional corrige es mejor que
- * un acierto plausible que nadie revisa.
+ * Por PALABRAS, no por subcadenas: coincide cuando todas las palabras
+ * significativas del nombre —o de alguno de sus sinonimos— aparecen entre las
+ * palabras de lo escrito. El subtipo y el grupo suben la posicion de una fila
+ * que ya coincidio, pero nunca son el resultado. El detalle y el porque estan
+ * en `busqueda.ts`, que es donde vive la decision y donde se prueba sin base
+ * de datos.
  *
- * ## La cobertura, que me la encontro una prueba
+ * ## Por que se traen todas las filas
  *
- * La primera version aceptaba cualquier contencion, y «pizza con piña»
- * encontraba «piña»: el calculo devolvia **1 fruta — 15 g de CHO y 60 kcal —
- * para una pizza**, y se veia perfectamente razonable. Es el peor modo de
- * fallar de los dos que hay aca: no encontrar se ve; encontrar mal no.
+ * Porque la regla ya no cabe en un WHERE. Son 252 filas globales mas las
+ * propias de la clinica, el mismo conjunto que `/calcular` ya carga entero en
+ * cada analisis para armar el prompt: traerlas aqui no agrega una consulta
+ * cara, agrega una consulta que ya se hacia al lado.
  *
- * Asi que la coincidencia por contencion exige cubrir al menos el 60 % de lo
- * que se escribio. «arroz blanco» cubre 12 de 19 caracteres de «arroz blanco
- * cocido» y pasa; «piña» cubre 4 de 14 de «pizza con piña» y no.
+ * Quien resuelve varios alimentos seguidos puede pasar el catalogo ya leido
+ * en `filas` y entonces no se consulta nada, igual que `resolverAlimento` ya
+ * admite los grupos precargados.
+ *
+ * ## Lo que NO cambia
+ *
+ * El criterio de siempre: ante la duda, no encontrar. Un hueco que el
+ * profesional corrige es mejor que un acierto plausible que nadie revisa.
  */
-const COBERTURA_MINIMA = 0.6
+export async function leerFilasBuscables(clinicaId: string): Promise<FilaEquivalenciaBuscable[]> {
+  const { rows } = await pool.query<FilaEquivalenciaBuscable>(
+    `select e.alimento, e.cantidad_descripcion, e.cantidad_g, e.subtipo, e.porciones_json,
+            coalesce(e.sinonimos, '{}') as sinonimos,
+            g.nombre as grupo,
+            (e.clinica_id is not null) as propio
+       from equivalencia_intercambio e
+       join grupo_intercambio g on g.id = e.grupo_intercambio_id
+      where e.activo = true and (e.clinica_id is null or e.clinica_id = $1)`,
+    [clinicaId],
+  )
+  return rows
+}
+
 export async function buscarEquivalencia(
   clinicaId: string,
   alimento: string,
+  filas?: FilaEquivalenciaBuscable[],
 ): Promise<Equivalencia | null> {
   const texto = alimento.trim()
   if (texto === '') return null
 
-  const { rows } = await pool.query<FilaEquivalencia>(
-    `with candidatas as (
-       select alimento, cantidad_descripcion, cantidad_g, subtipo, porciones_json,
-              (clinica_id is not null) as propio,
-              alimento_texto_busqueda(alimento, '{}'::text[]) as buscable
-         from equivalencia_intercambio
-        where activo = true and (clinica_id is null or clinica_id = $1)
-     ),
-     pedido as (select alimento_texto_busqueda($2, '{}'::text[]) as q)
-     select c.alimento, c.cantidad_descripcion, c.cantidad_g, c.subtipo, c.porciones_json
-       from candidatas c, pedido p
-      where c.buscable = p.q
-         or (p.q like '%' || c.buscable || '%'
-             and length(c.buscable)::numeric / greatest(length(p.q), 1) >= $3)
-         or similarity(c.buscable, p.q) >= 0.45
-      order by c.propio desc,
-               (c.buscable = p.q) desc,
-               (p.q like '%' || c.buscable || '%') desc,
-               similarity(c.buscable, p.q) desc,
-               length(c.buscable) desc
-      limit 1`,
-    [clinicaId, texto, COBERTURA_MINIMA],
-  )
-
-  const f = rows[0]
-  return f ? aEquivalencia(f) : null
+  const candidatas = filas ?? (await leerFilasBuscables(clinicaId))
+  const elegida = elegirEquivalencia(candidatas, texto)
+  return elegida ? aEquivalencia(elegida) : null
 }
 
 /** El primer numero de un texto, aceptando coma decimal y las fracciones del documento. */
@@ -322,9 +329,10 @@ export async function resolverAlimento(
   alimento: string,
   cantidad: string | null,
   grupos?: Map<string, GrupoIntercambio>,
+  filas?: FilaEquivalenciaBuscable[],
 ): Promise<AlimentoResuelto> {
   const tabla = grupos ?? (await leerGrupos(clinicaId))
-  const equivalencia = await buscarEquivalencia(clinicaId, alimento)
+  const equivalencia = await buscarEquivalencia(clinicaId, alimento, filas)
 
   if (!equivalencia) {
     return {
