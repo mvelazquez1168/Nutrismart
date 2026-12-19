@@ -119,6 +119,19 @@ function textoRango(min: number | null, max: number | null, unidad: string): str
   return `≥ ${min}${u}`
 }
 
+/**
+ * La clave con la que el servidor decide que dos analitos libres son el mismo.
+ *
+ * Copia la regla de `routes/laboratorios.ts`: minúsculas y espacios
+ * colapsados, **sin quitar acentos**. No usa `normalizar()` —que sí los
+ * quita— a propósito: si aquí se descartara «Ferritina» por parecerse a
+ * «ferrítina», el servidor las aceptaría como dos y el profesional perdería
+ * una línea sin enterarse. Más vale coincidir con quien manda.
+ */
+function claveLibre(t: string): string {
+  return t.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
 /** Sin acentos ni mayúsculas: buscar «hemoglobina» escribiendo «hem». */
 function normalizar(t: string): string {
   return t
@@ -213,23 +226,90 @@ export function LaboratorioModal({
     setBusqueda('')
   }
 
+  /** Una fila sin catalogar, vacía o con lo que el archivo traía. */
+  function filaLibre(
+    nombre = '',
+    valor = '',
+    delArchivo = false,
+  ): FilaResultado {
+    return {
+      id: nuevoId(),
+      codigo: null,
+      nombre,
+      es_cualitativo: false,
+      valor,
+      unidad: '',
+      refMin: null,
+      refMax: null,
+      esLibre: true,
+      refMinLibre: '',
+      refMaxLibre: '',
+      delArchivo,
+    }
+  }
+
   function agregarLibre() {
-    setFilas((prev) => [
-      ...prev,
-      {
-        id: nuevoId(),
-        codigo: null,
-        nombre: '',
-        es_cualitativo: false,
-        valor: '',
-        unidad: '',
-        refMin: null,
-        refMax: null,
-        esLibre: true,
-        refMinLibre: '',
-        refMaxLibre: '',
-      },
-    ])
+    setFilas((prev) => [...prev, filaLibre()])
+  }
+
+  /**
+   * Baja de una vez todo lo que el archivo trajo y el catálogo no reconoció
+   * — LAB-2.
+   *
+   * Antes esta caja solo se leía: por cada línea había que pulsar «Agregar
+   * resultado no catalogado», teclear el nombre y **volver a teclear el
+   * valor** que ya estaba ahí arriba. Con treinta líneas de un informe real
+   * eso es copiar a mano una lista que el servidor ya había parseado.
+   *
+   * ## Por qué la caja se vacía entera
+   *
+   * Las líneas pasan a ser filas, así que dejarlas también en la caja
+   * mostraría dos veces lo mismo y un segundo toque duplicaría todo. Vaciarla
+   * es lo que hace que el botón no pueda duplicar nada: no hay de dónde.
+   *
+   * ## La deduplicación, que no es teórica
+   *
+   * El profesional puede haber agregado ya «Ferritina» a mano antes de pulsar
+   * el botón. Volver a meterla haría que el servidor rechazara el estudio
+   * entero con «aparece dos veces», después de haberlo rellenado. Así que lo
+   * que ya existe como fila libre se omite —la fila que el profesional
+   * escribió manda, porque puede haberle puesto unidad y rango— y se dice
+   * cuántas se omitieron, en vez de descontarlas en silencio.
+   */
+  function agregarTodosNoCatalogados() {
+    const yaLibres = new Set(
+      filas.filter((f) => f.esLibre).map((f) => claveLibre(f.nombre)),
+    )
+
+    const nuevas: FilaResultado[] = []
+    let omitidas = 0
+    for (const n of noReconocidos) {
+      const clave = claveLibre(n.etiqueta)
+      // Una etiqueta vacía no da una fila que se pueda guardar: `guardar()`
+      // exige nombre en las libres, y quedaría una fila muerta en pantalla.
+      if (clave === '') {
+        omitidas += 1
+        continue
+      }
+      if (yaLibres.has(clave)) {
+        omitidas += 1
+        continue
+      }
+      yaLibres.add(clave)
+      nuevas.push(filaLibre(n.etiqueta.trim(), n.valor.trim(), true))
+    }
+
+    setFilas((prev) => [...prev, ...nuevas])
+    setNoReconocidos([])
+
+    if (omitidas > 0) {
+      setAvisos((prev) => [
+        ...prev,
+        omitidas === 1
+          ? 'Una línea no se agregó porque ya estaba en la tabla o venía sin nombre.'
+          : `${omitidas} líneas no se agregaron porque ya estaban en la tabla o venían sin nombre.`,
+      ])
+    }
   }
 
   function editar(
@@ -538,14 +618,16 @@ export function LaboratorioModal({
             </ul>
           )}
 
+          {/* La caja desaparece sola al quedarse sin líneas: el botón las
+              pasa todas a la tabla y `noReconocidos` queda vacío. */}
           {noReconocidos.length > 0 && (
             <div className="rounded-md border border-border bg-surface-2 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted">
                 No reconocidos en el archivo
               </p>
               <p className="mt-1 text-xs text-muted">
-                Se muestran para que no se pierdan. Búscalos abajo si corresponden a algún
-                analito, o agrégalos como resultado no catalogado.
+                Se muestran para que no se pierdan. Agrégalos todos de una vez con el botón, o
+                búscalos arriba uno por uno si corresponden a algún analito del catálogo.
               </p>
               <ul className="mt-2 space-y-0.5 text-sm text-ink">
                 {noReconocidos.map((n, i) => (
@@ -554,6 +636,22 @@ export function LaboratorioModal({
                   </li>
                 ))}
               </ul>
+              <button
+                type="button"
+                onClick={agregarTodosNoCatalogados}
+                className="mt-3 w-full rounded-md border border-primary px-3 py-2 text-sm font-medium text-primary hover:bg-primary-tint sm:w-auto"
+              >
+                {noReconocidos.length === 1
+                  ? 'Agregar como no catalogado'
+                  : `Agregar los ${noReconocidos.length} como no catalogados`}
+              </button>
+              {/* Lo que el botón NO hace. Sin decirlo, «agregar» se lee como
+                  «dar de alta en el catálogo», y entonces no se entiende por
+                  qué el analito no aparece luego en la analítica. */}
+              <p className="mt-1.5 text-xs text-muted">
+                Quedan en este estudio con el nombre y el valor del informe. No se dan de alta en
+                el catálogo, así que no entran en la analítica ni se comparan con un rango.
+              </p>
             </div>
           )}
 
@@ -642,13 +740,23 @@ export function LaboratorioModal({
                     <tr key={f.id} className="border-b border-border last:border-0 align-middle">
                       <td className="px-3 py-2">
                         {f.esLibre ? (
-                          <input
-                            value={f.nombre}
-                            onChange={(e) => editar(f.id, 'nombre', e.target.value)}
-                            placeholder="Nombre del analito"
-                            aria-label="Nombre del analito"
-                            className={claseControl(false)}
-                          />
+                          <>
+                            <input
+                              value={f.nombre}
+                              onChange={(e) => editar(f.id, 'nombre', e.target.value)}
+                              placeholder="Nombre del analito"
+                              aria-label="Nombre del analito"
+                              className={claseControl(false)}
+                            />
+                            {/* Mismo distintivo que en las filas del catálogo:
+                                separa «lo trajo el informe» de «lo escribí
+                                yo». En las libres hace más falta todavía,
+                                porque el nombre es editable y nada más lo
+                                diría. */}
+                            {f.delArchivo && (
+                              <span className="mt-1 block text-xs text-primary">· del informe</span>
+                            )}
+                          </>
                         ) : (
                           <>
                             <span className="font-medium text-ink">{f.nombre}</span>
