@@ -1,4 +1,4 @@
-/** Stub del aviso de cambios sin guardar: el arnes no tiene router. */
+/** Stub del aviso de cambios sin guardar: el arnés no tiene router. */
 import type { ReactNode } from 'react'
 export function useCambiosSinGuardar(_: unknown) {
   return { marcarGuardado: () => {} }

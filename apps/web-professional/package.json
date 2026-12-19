@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "verificar:precarga": "tsx verificacion/verificar-precarga-menu.ts",
-    "verificar:plan": "node verificacion/verificar-plan-editor.mjs"
+    "verificar:plan": "node verificacion/verificar-plan-editor.mjs",
+    "verificar:lab2": "node verificacion/verificar-lab2.mjs"
   },
   "dependencies": {
     "@nutrismart/design-system": "*",

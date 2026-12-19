@@ -18,6 +18,8 @@ import puppeteer from 'puppeteer'
 
 const AQUI = fileURLToPath(new URL('.', import.meta.url))
 const SALIDA = mkdtempSync(join(tmpdir(), 'diet2-'))
+/** La entrada de ESTE arnes: `verificacion/` sirve varias. */
+const ENTRADA = 'index-plan.html'
 const ANSI = new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g')
 
 let fallos = 0
@@ -68,7 +70,7 @@ async function levantarVite() {
   for (let i = 0; i < 60; i += 1) {
     for (const direccion of candidatas) {
       try {
-        if ((await fetch(direccion)).status < 500) return { proc, direccion }
+        if ((await fetch(direccion)).status < 500) return { proc, direccion: direccion + ENTRADA }
       } catch {
         /* esa no */
       }
