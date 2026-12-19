@@ -17,17 +17,27 @@ interface Macros {
   proteina: string
   cho: string
   grasa: string
-  fibra: string
 }
 
 const KCAL_POR_GRAMO = { proteina: 4, cho: 4, grasa: 9 }
 
+/**
+ * Los campos que se piden aquí.
+ *
+ * **La fibra ya no está** — RESUMEN-1. Se quitó de la pantalla, no del
+ * sistema: `evaluacion_dietetica.fibra_g` sigue existiendo, lo ya guardado se
+ * conserva y la API lo devuelve igual. Lo que desaparece es la casilla.
+ *
+ * Que el campo no se pinte obliga a que el formulario tampoco lo mande: si
+ * viajara como `null`, el upsert lo escribiría encima y ocultar la casilla
+ * habría borrado el dato de todos los pacientes al siguiente guardado. Ver
+ * `TabsDietetico.tsx` y el `coalesce` de `routes/dietetico.ts`.
+ */
 const CAMPOS = [
   { clave: 'kcal', etiqueta: 'Kilocalorías totales', unidad: 'kcal' },
   { clave: 'proteina', etiqueta: 'Proteína', unidad: 'g' },
   { clave: 'cho', etiqueta: 'Carbohidratos', unidad: 'g' },
   { clave: 'grasa', etiqueta: 'Grasa', unidad: 'g' },
-  { clave: 'fibra', etiqueta: 'Fibra', unidad: 'g' },
 ] as const
 
 const TONO = {

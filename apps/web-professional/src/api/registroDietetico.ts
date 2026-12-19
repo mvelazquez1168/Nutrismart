@@ -145,6 +145,33 @@ export interface RegistroCalculado extends RegistroDietetico {
  * La respuesta sigue siendo el registro completo —las seis filas—, así que la
  * tabla hidrata igual que antes.
  */
+/**
+ * El consumo usual más reciente del paciente — DIET-2.
+ *
+ * Sin consulta en la dirección: el plan cuelga del paciente y el registro
+ * dietético de la consulta, así que el editor del plan no tiene una consulta
+ * que citar. Lo elige el servidor por número de consulta descendente.
+ *
+ * `filas` vacío no es un fallo: es un paciente sin consumo usual todavía, que
+ * es el caso normal del primer plan.
+ */
+export interface ConsumoUsualReciente {
+  consultaId: string | null
+  fecha: string | null
+  numeroConsulta: number | null
+  filas: { tiempoComida: string; alimentos: string }[]
+}
+
+export function getConsumoUsualReciente(
+  pacienteId: string,
+  signal?: AbortSignal,
+): Promise<ConsumoUsualReciente> {
+  return apiGet<ConsumoUsualReciente>(
+    `/api/pacientes/${pacienteId}/consumo-usual-reciente`,
+    signal,
+  )
+}
+
 export function analizarFilaDietetica(
   pacienteId: string,
   consultaId: string,

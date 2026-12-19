@@ -20,6 +20,8 @@ import puppeteer from 'puppeteer'
 
 const AQUI = fileURLToPath(new URL('.', import.meta.url))
 const SALIDA = mkdtempSync(join(tmpdir(), 'lab2-'))
+/** La entrada de ESTE arnes: `verificacion/` sirve varias. */
+const ENTRADA = 'index-lab2.html'
 
 /**
  * Arranca Vite y devuelve la direccion que eligio.
@@ -77,7 +79,7 @@ ${salida}`))
         // responda, no que la ruta exista. Exigir 200 hacia que un 404
         // por una ruta mal puesta se reportara como «no contesta», que
         // manda a buscar el fallo justo donde no esta.
-        if ((await fetch(direccion)).status < 500) return { proc, direccion }
+        if ((await fetch(direccion)).status < 500) return { proc, direccion: direccion + ENTRADA }
       } catch {
         /* esa no; se prueba la siguiente */
       }
