@@ -339,6 +339,7 @@ export function PlanAlimentarioTab({
             {editando ? (
               <PlanEditor
                 planId={plan.id}
+                pacienteId={pacienteId}
                 comidas={plan.comidas}
                 onGuardado={async () => {
                   await abrir(plan.id)
