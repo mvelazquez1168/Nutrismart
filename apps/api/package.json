@@ -19,7 +19,9 @@
     "verificar:correos": "tsx src/email/verificar.ts",
     "seed": "tsx src/seed.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "verificar:busqueda": "tsx src/dietetico/verificar-busqueda.ts"
+    "verificar:busqueda": "tsx src/dietetico/verificar-busqueda.ts",
+    "verificar:metricas": "tsx src/dietetico/verificar-metricas.ts",
+    "verificar:idioma": "tsx src/dietetico/verificar-idioma.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",

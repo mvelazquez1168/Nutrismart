@@ -18,6 +18,12 @@ import { NavBar } from '../components/NavBar'
 const METRICA: Record<string, string> = {
   presion_arterial: 'Presión arterial',
   glucosa: 'Glucosa',
+  // R58, ola 2. «Calidad del sueño» y no «Sueño» a secas: ya existe
+  // `sueno_horas`, que viene de la pulsera y mide otra cosa —cuanto durmio,
+  // no que tan bien—. Dos etiquetas parecidas en la misma lista se leen como
+  // la misma medida.
+  ejercicio: 'Ejercicio',
+  sueno: 'Calidad del sueño',
   otro: 'Otra medida',
   // Del dispositivo, no del paciente (RPM-01 y RPM-02). Sin etiqueta
   // aparecía la clave cruda en pantalla: "masa_osea_kg".

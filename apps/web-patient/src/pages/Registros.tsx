@@ -61,7 +61,14 @@ type Pestana = (typeof PESTANAS)[number]['clave']
 const METRICAS: { clave: TipoMetrica; etiqueta: string; unidad: string }[] = [
   { clave: 'presion_arterial', etiqueta: 'Presión', unidad: 'mmHg' },
   { clave: 'glucosa', etiqueta: 'Glucosa', unidad: 'mg/dL' },
+  // R58, ola 2. Ver `PanelMetricas` para por qué cada una pide lo suyo en
+  // vez de compartir la casilla de número.
+  { clave: 'ejercicio', etiqueta: 'Ejercicio', unidad: 'min' },
+  { clave: 'sueno', etiqueta: 'Sueño', unidad: '/10' },
 ]
+
+/** Duraciones típicas de una sesión, para no teclear en el celular. */
+const MINUTOS_SUGERIDOS = [15, 20, 30, 45, 60, 90]
 
 function hoyLocal(): string {
   const d = new Date()
@@ -391,6 +398,8 @@ function PanelMetricas() {
   }, [tipo, cargar])
 
   const esPresion = tipo === 'presion_arterial'
+  const esEjercicio = tipo === 'ejercicio'
+  const esSueno = tipo === 'sueno'
 
   async function guardar() {
     if (ocupado) return
@@ -402,6 +411,10 @@ function PanelMetricas() {
         ...(esPresion
           ? { sistolica: Number(sis), diastolica: Number(dia) }
           : { valor: Number(valor) }),
+        // El sueño se ancla al día: se manda la fecha y el servidor la pone
+        // al mediodía. Así calificar dos veces el mismo día corrige en vez
+        // de duplicar. El ejercicio NO la manda: cada sesión va con su hora.
+        ...(esSueno ? { fecha: hoyLocal() } : {}),
         ...(nota.trim() !== '' ? { nota: nota.trim() } : {}),
       })
       setValor('')
@@ -471,6 +484,93 @@ function PanelMetricas() {
                 className={control()}
               />
             </div>
+          </div>
+        ) : esEjercicio ? (
+          /*
+            Ejercicio — R58. Cada registro es UNA sesión y lo que se pide son
+            los minutos que duró.
+
+            Los botones van primero porque son el camino normal: en un
+            celular, elegir «30» es un toque y teclearlo son tres. La casilla
+            se queda para lo que no cae en la lista, que también pasa.
+          */
+          <div>
+            <span className="mb-1 block text-xs text-muted">
+              ¿Cuánto duró la sesión? En minutos
+            </span>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Duración en minutos">
+              {MINUTOS_SUGERIDOS.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setValor(String(m))}
+                  aria-pressed={valor === String(m)}
+                  className={`min-w-[3.25rem] rounded-md border px-3 py-2 text-sm font-medium ${
+                    valor === String(m)
+                      ? 'border-primary bg-primary-tint text-primary'
+                      : 'border-border bg-surface text-ink'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <label htmlFor="valor" className="mt-2 mb-1 block text-xs text-muted">
+              U otra cantidad
+            </label>
+            <input
+              id="valor"
+              type="number"
+              inputMode="numeric"
+              step="1"
+              min="1"
+              max="1440"
+              value={valor}
+              onChange={(e) => setValor(e.target.value)}
+              placeholder="minutos"
+              className={control()}
+            />
+            <p className="mt-1 text-xs text-muted">
+              Apunta una sesión cada vez. Si hoy entrenaste dos veces, apunta las dos.
+            </p>
+          </div>
+        ) : esSueno ? (
+          /*
+            Sueño — R58. Una calificación del 1 al 10 de la noche.
+
+            Diez botones y no un deslizador: en un celular, un deslizador de
+            diez pasos obliga a acertar con el pulgar y a confiar en lo que
+            marca; diez botones se tocan y el elegido se ve. Además queda
+            accesible sin arrastrar.
+          */
+          <div>
+            <span className="mb-1 block text-xs text-muted">
+              ¿Cómo dormiste anoche? Del 1 (muy mal) al 10 (muy bien)
+            </span>
+            <div
+              className="grid grid-cols-5 gap-1.5"
+              role="group"
+              aria-label="Calidad del sueño, del 1 al 10"
+            >
+              {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setValor(String(n))}
+                  aria-pressed={valor === String(n)}
+                  className={`rounded-md border py-2.5 text-sm font-semibold ${
+                    valor === String(n)
+                      ? 'border-primary bg-primary text-white'
+                      : 'border-border bg-surface text-ink'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              Una calificación por día. Si vuelves a calificar hoy, se corrige la anterior.
+            </p>
           </div>
         ) : (
           <div>
