@@ -19,6 +19,8 @@ import {
   crear,
   actualizar,
   actualizarNotaProfesional,
+  obtenerCalculadora,
+  guardarCalculadora,
   darDeBaja,
   DocumentoDuplicadoError,
   ExpedienteEnCarreraError,
@@ -45,6 +47,15 @@ interface CuerpoNota {
 
 /** Tope de la nota del profesional. Generoso, pero no ilimitado. */
 const LIMITE_NOTA = 10_000
+
+/**
+ * Tope del borrador de la calculadora, en caracteres del JSON (CALC-1).
+ *
+ * El formulario completo ronda el kilobyte; 100 000 deja sitio de sobra para
+ * la tabla de actividades del GEE y para lo que venga, y a la vez impide que
+ * un cliente roto use la tabla como almacen.
+ */
+const LIMITE_CALCULADORA = 100_000
 
 function noEncontrado() {
   return { error: 'paciente_no_encontrado', message: 'No se encontró el paciente' }
@@ -234,6 +245,79 @@ export async function registerPacientesRoutes(app: FastifyInstance): Promise<voi
       if (!resultado) return reply.code(404).send(noEncontrado())
 
       return { id, ...resultado }
+    },
+  )
+
+  /* ---------------------------------------------------------------- */
+  /* GET / PUT /api/pacientes/:id/calculadora — borrador (CALC-1)      */
+  /*                                                                   */
+  /* El estado EN CURSO de la calculadora, por paciente. Distinto del  */
+  /* resultado aplicado, que vive en conclusion_valoracion y se        */
+  /* versiona con la consulta. Ver la migracion 067.                   */
+  /* ---------------------------------------------------------------- */
+  app.get<{ Params: ParamsId }>(
+    '/api/pacientes/:id/calculadora',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const { tenantId, sub, roles } = request.auth
+      const { id } = request.params
+      if (!esUuid(id)) return reply.code(404).send(noEncontrado())
+
+      const alcance = await resolverAlcance(tenantId, sub, roles)
+      if (!alcance) return reply.code(403).send(sinProfesional())
+
+      const estado = await obtenerCalculadora(tenantId, id, alcance.restringirA)
+      if (!estado) return reply.code(404).send(noEncontrado())
+
+      return estado
+    },
+  )
+
+  app.put<{ Params: ParamsId; Body: { datos?: unknown } }>(
+    '/api/pacientes/:id/calculadora',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const { tenantId, sub, roles } = request.auth
+      const { id } = request.params
+      if (!esUuid(id)) return reply.code(404).send(noEncontrado())
+
+      const alcance = await resolverAlcance(tenantId, sub, roles)
+      if (!alcance) return reply.code(403).send(sinProfesional())
+
+      /*
+       * El contenido NO se valida campo a campo, a proposito.
+       *
+       * Es un borrador que se guarda solo mientras se escribe: un «1.» a medio
+       * teclear o un campo vacio son estados legitimos, y rechazarlos haria
+       * que el autoguardado fallara justo cuando mas trabaja. Lo unico que se
+       * exige es que sea un objeto —no una lista ni un numero suelto— y que no
+       * sea desmesurado.
+       */
+      const datos = request.body?.datos
+      if (typeof datos !== 'object' || datos === null || Array.isArray(datos)) {
+        return reply.code(400).send({
+          error: 'validacion',
+          message: 'El borrador de la calculadora debe ser un objeto',
+        })
+      }
+
+      const tamano = JSON.stringify(datos).length
+      if (tamano > LIMITE_CALCULADORA) {
+        return reply.code(400).send({
+          error: 'validacion',
+          message: `El borrador no puede pasar de ${LIMITE_CALCULADORA} caracteres`,
+        })
+      }
+
+      const guardado = await guardarCalculadora(
+        tenantId,
+        id,
+        alcance.restringirA,
+        datos as Record<string, unknown>,
+      )
+      if (!guardado) return reply.code(404).send(noEncontrado())
+
+      return guardado
     },
   )
 
