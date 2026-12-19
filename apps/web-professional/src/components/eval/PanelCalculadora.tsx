@@ -67,8 +67,16 @@ import {
   type LineaIntercambio,
   type MetodoDietaClave,
   type MetodoGeb,
+  calcularReglaDe7700,
+  type ReglaDe7700,
 } from '../../lib/calculadoraNutricion'
 import { getMediciones, type Medicion } from '../../api/valoracion'
+import {
+  getCalculadora,
+  guardarCalculadora,
+  type BorradorCalculadora,
+} from '../../api/calculadora'
+import { useAutoguardado, type EstadoGuardado } from '../../lib/autoguardado'
 
 export type { DatosCalculadora }
 
@@ -109,6 +117,34 @@ function idGee(): string {
 }
 
 /* ---- piezas visuales ---- */
+
+/**
+ * Estado del autoguardado, en una linea — CALC-1.
+ *
+ * «Guardando» y «Guardado» van en gris: el profesional no tiene que hacer
+ * nada con ellos y un color los convertiria en una interrupcion. El error SI
+ * lleva color, y dice que se reintenta solo, porque eso cambia lo que el
+ * profesional hara a continuacion: nada, en vez de volver a teclearlo todo.
+ */
+function IndicadorGuardado({ estado }: { estado: EstadoGuardado }) {
+  if (estado === 'inactivo') return null
+  if (estado === 'error') {
+    return (
+      <span
+        className="rounded-pill px-2 py-0.5 text-xs font-medium"
+        style={{
+          color: 'var(--status-alert)',
+          backgroundColor: 'color-mix(in srgb, var(--status-alert) 14%, transparent)',
+        }}
+      >
+        No se pudo guardar; se reintenta al seguir escribiendo
+      </span>
+    )
+  }
+  const texto =
+    estado === 'guardando' ? 'Guardando…' : estado === 'pendiente' ? 'Sin guardar' : 'Guardado'
+  return <span className="text-xs text-muted">{texto}</span>
+}
 
 const CTRL_EDITABLE =
   'w-full rounded-md border border-border bg-surface p-1.5 text-sm text-ink outline-none placeholder:text-muted focus:border-primary focus:ring-2 focus:ring-[color:var(--ring)]'
@@ -183,6 +219,187 @@ function Titulo({ children }: { children: ReactNode }) {
   return <h3 className="border-b border-border pb-1 text-sm font-bold text-ink">{children}</h3>
 }
 
+
+/* ---- CALC-3: la regla de 7700 ---- */
+
+/**
+ * Un color por fila, derivado de los tokens.
+ *
+ * El design system trae ocho colores con nombre —cuatro de grafica y cuatro de
+ * estado— y la tabla tiene nueve filas, asi que la novena toma `--primary`,
+ * que ademas es la que cierra: el VET reajustado es la conclusion de todo lo
+ * de arriba y la marca de la clinica es un buen sitio para dejarla.
+ *
+ * Se usan como TINTE de fondo con `color-mix`, no como color de texto: a 12 %
+ * sobre la superficie el contraste del texto lo sigue poniendo `--ink`, que es
+ * legible en los dos temas por definicion. Pintar las cifras de naranja o de
+ * verde habria hecho ilegible la mitad de la tabla en oscuro, y ademas habria
+ * dado a un numero neutro el significado clinico que los colores de estado ya
+ * tienen reservado.
+ */
+const COLOR_FILA = [
+  'var(--chart-1)',
+  'var(--chart-2)',
+  'var(--chart-3)',
+  'var(--chart-4)',
+  'var(--status-normal)',
+  'var(--status-alert)',
+  'var(--status-serious)',
+  'var(--status-critical)',
+  'var(--primary)',
+] as const
+
+/** kg con un decimal; kcal sin decimales. Solo al pintar. */
+const kg1 = (n: number | null) => (n === null ? '—' : `${(Math.round(n * 10) / 10).toLocaleString('es-CR')} kg`)
+const kcal0 = (n: number | null) => (n === null ? '—' : `${Math.round(n).toLocaleString('es-CR')} kcal`)
+const pts2 = (n: number | null) => (n === null ? '—' : (Math.round(n * 100) / 100).toLocaleString('es-CR'))
+
+function FilaRegla({
+  indice,
+  etiqueta,
+  children,
+}: {
+  indice: number
+  etiqueta: string
+  children: ReactNode
+}) {
+  return (
+    <tr
+      className="border-b border-border last:border-0"
+      style={{
+        backgroundColor: `color-mix(in srgb, ${COLOR_FILA[indice]} 12%, transparent)`,
+      }}
+    >
+      <th scope="row" className="px-2 py-1.5 text-left text-xs font-medium text-ink">
+        <span
+          aria-hidden="true"
+          className="mr-1.5 inline-block h-2 w-2 rounded-pill align-middle"
+          style={{ backgroundColor: COLOR_FILA[indice] }}
+        />
+        {etiqueta}
+      </th>
+      <td className="px-2 py-1.5 text-right text-xs tabular-nums text-ink">{children}</td>
+    </tr>
+  )
+}
+
+/**
+ * La regla de 7700 — CALC-3.
+ *
+ * Reparte en el tiempo el deficit que implica el IMC deseado. Las cifras se
+ * redondean solo aqui: la cadena se calcula entera sin redondear, porque con
+ * los kg a un decimal las kcal a restringir ya no cuadran con los kg que se
+ * ven encima (ver `calcularReglaDe7700`).
+ */
+function TablaRegla({
+  regla,
+  meses,
+  onMeses,
+  totalEnergetico,
+}: {
+  regla: ReglaDe7700
+  meses: string
+  onMeses: (v: string) => void
+  totalEnergetico: number | null
+}) {
+  /*
+   * Los tres mensajes de «aqui no hay numeros», que no son errores:
+   *
+   * - sin_datos    falta el IMC deseado, la talla o el peso. Todavia no se ha
+   *                pedido nada.
+   * - sin_perdida  el IMC deseado no pide bajar. Es una decision clinica
+   *                legitima —un paciente que debe subir o mantenerse— y por
+   *                eso se explica en vez de enseñar un «-2,3 kg a perder».
+   * - sin_meses    falta el plazo. Las cuatro primeras filas SI salen.
+   */
+  const aviso =
+    regla.motivo === 'sin_datos'
+      ? 'Indica peso, talla e IMC deseado para repartir el déficit.'
+      : regla.motivo === 'sin_perdida'
+        ? 'El IMC deseado no es menor que el actual: no hay peso que perder, así que no hay déficit que repartir.'
+        : regla.motivo === 'sin_meses'
+          ? 'Indica en cuántos meses, de 1 en adelante, para repartir el déficit.'
+          : null
+
+  return (
+    <div className="space-y-1 rounded-md border border-border p-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-xs font-semibold text-ink">Regla de 7700</p>
+        <p className="text-xs text-muted">7700 kcal = 1 kg · mes de 30 días</p>
+      </div>
+
+      <table className="w-full border-collapse">
+        <tbody>
+          <FilaRegla indice={0} etiqueta="IMC">
+            {pts2(regla.imc)}
+          </FilaRegla>
+          <FilaRegla indice={1} etiqueta="Puntos a perder">
+            {pts2(regla.puntosAPerder)}
+          </FilaRegla>
+          <FilaRegla indice={2} etiqueta="Peso meta">
+            {kg1(regla.pesoMeta)}
+          </FilaRegla>
+          <FilaRegla indice={3} etiqueta="Kg a perder">
+            {kg1(regla.kgAPerder)}
+          </FilaRegla>
+          <FilaRegla indice={4} etiqueta="Kcal a restringir">
+            {kcal0(regla.kcalARestringir)}
+          </FilaRegla>
+          <FilaRegla indice={5} etiqueta="Meses de restricción">
+            <input
+              type="number"
+              min={1}
+              step="1"
+              value={meses}
+              onChange={(e) => onMeses(e.target.value)}
+              aria-label="Meses de restricción"
+              className="w-20 rounded-md border border-border bg-surface p-1 text-right text-xs text-ink outline-none focus:border-primary focus:ring-2 focus:ring-[color:var(--ring)]"
+            />
+          </FilaRegla>
+          <FilaRegla indice={6} etiqueta="Kcal por mes">
+            {kcal0(regla.kcalPorMes)}
+          </FilaRegla>
+          <FilaRegla indice={7} etiqueta="Kcal por día">
+            {kcal0(regla.kcalPorDia)}
+          </FilaRegla>
+          <FilaRegla indice={8} etiqueta="VET reajustado">
+            {/* El MISMO valor que el resumen de arriba: los dos salen de
+                `regla.vetReajustado`, calculado en un solo sitio. */}
+            {totalEnergetico === null ? '—' : kcal0(regla.vetReajustado)}
+          </FilaRegla>
+        </tbody>
+      </table>
+
+      {aviso && <p className="text-xs text-muted">{aviso}</p>}
+    </div>
+  )
+}
+
+/**
+ * El VET reajustado en el resumen de requerimiento — CALC-4.
+ *
+ * Sale del mismo `regla.vetReajustado` que la fila 9 de la tabla. Mientras no
+ * haya plazo digitado, `calcularReglaDe7700` devuelve el total sin tocar, asi
+ * que aqui no hace falta volver a preguntarlo: basta con no repetir la linea
+ * cuando no hay ajuste que enseñar.
+ */
+function VetReajustado({ regla, total }: { regla: ReglaDe7700; total: number | null }) {
+  const hayAjuste = regla.kcalPorDia !== null && total !== null
+  if (!hayAjuste) return null
+  return (
+    <>
+      <Lectura etiqueta="VET reajustado (− déficit diario)" valor={kcal0(regla.vetReajustado)} />
+      {/* Lo que baja a la Seccion B sigue siendo el total SIN ajustar: ver la
+          nota del reporte. Decirlo evita que el profesional crea que el REQ
+          de abajo ya lleva el deficit descontado. */}
+      <p className="text-xs text-muted">
+        Informativo: a la Sección B sigue pasando el total sin ajustar. Escríbelo en «REQ a
+        utilizar» si quieres prescribir el reajustado.
+      </p>
+    </>
+  )
+}
+
 export function PanelCalculadora({
   abierto,
   pacienteId,
@@ -234,6 +451,28 @@ export function PanelCalculadora({
   const [piUtilizar, setPiUtilizar] = useState('')
   const [imcDeseado, setImcDeseado] = useState('')
 
+  /** Meses de restriccion de la regla de 7700 (CALC-3). */
+  const [mesesRestriccion, setMesesRestriccion] = useState('')
+
+  /**
+   * De donde sale la masa libre de grasa que se ve en la casilla (CALC-2).
+   *
+   * Hasta ahora la MLG derivada se enseñaba como LECTURA y la casilla quedaba
+   * vacia, con un comentario que decia por que: «un numero que aparece solo en
+   * una casilla editable no se distingue de uno medido». El encargo pide
+   * rellenar la casilla, asi que la distincion que ese comentario protegia hay
+   * que conservarla de otra forma — y es esta etiqueta.
+   */
+  const [mlgOrigen, setMlgOrigen] = useState<'calculada' | 'medida' | 'editada'>('calculada')
+
+  /**
+   * El borrador ya se leyo del servidor (CALC-1).
+   *
+   * Hasta que esto sea true no se autoguarda: si no, el primer render
+   * escribiria el formulario vacio encima de lo que habia guardado.
+   */
+  const [borradorCargado, setBorradorCargado] = useState(false)
+
   /* ---- Sección B: distribución ---- */
   const [metodoDieta, setMetodoDieta] = useState<MetodoDietaClave>('ADA')
   const [choPct, setChoPct] = useState('50')
@@ -245,6 +484,69 @@ export function PanelCalculadora({
   const [naAportado, setNaAportado] = useState('')
   /** Meta de sodio elegida, en mg/día (R44). null = sin elegir. */
   const [sodioMg, setSodioMg] = useState<number | null>(null)
+
+  /**
+   * El borrador guardado — CALC-1. **Va primero y manda sobre todo.**
+   *
+   * El orden de prioridad que pide el encargo es: lo guardado por el
+   * profesional, luego la ultima medicion para los campos vacios, luego los
+   * valores de fabrica. Se consigue cargando esto ANTES y dejando que la
+   * hidratacion antropometrica —que solo rellena campos vacios— llegue
+   * despues: lo que el borrador haya puesto ya no esta vacio.
+   */
+  useEffect(() => {
+    if (!abierto) return
+    const ctrl = new AbortController()
+
+    getCalculadora(pacienteId, ctrl.signal)
+      .then(({ datos: d }) => {
+        if (ctrl.signal.aborted) return
+        const poner = (setter: (v: string) => void, valor: string | undefined) => {
+          if (typeof valor === 'string') setter(valor)
+        }
+        if (d.genero === 'masculino' || d.genero === 'femenino') setGenero(d.genero)
+        poner(setEdadStr, d.edad)
+        poner(setPesoActual, d.pesoActual)
+        poner(setPesoUsual, d.pesoUsual)
+        poner(setTallaStr, d.talla)
+        poner(setRodilla, d.rodilla)
+        poner(setMuneca, d.muneca)
+        poner(setBraquial, d.braquial)
+        poner(setAbdominal, d.abdominal)
+        poner(setCadera, d.cadera)
+        poner(setPctGrasa, d.pctGrasa)
+        poner(setMlg, d.mlg)
+        if (d.mlgOrigen) setMlgOrigen(d.mlgOrigen)
+        if (d.metodoGeb) setMetodoGeb(d.metodoGeb as MetodoGeb)
+        poner(setPal, d.pal)
+        poner(setFt, d.ft)
+        poner(setFe, d.fe)
+        if (d.geeFilas?.length) setGeeFilas(d.geeFilas)
+        poner(setPesoUtilizar, d.pesoUtilizar)
+        poner(setPiUtilizar, d.piUtilizar)
+        poner(setImcDeseado, d.imcDeseado)
+        poner(setMesesRestriccion, d.mesesRestriccion)
+        if (d.metodoDieta) setMetodoDieta(d.metodoDieta as MetodoDietaClave)
+        poner(setChoPct, d.choPct)
+        poner(setProtPct, d.protPct)
+        poner(setGrasaPct, d.grasaPct)
+        poner(setReqDieta, d.reqDieta)
+        if (d.porciones) setPorciones(d.porciones)
+        poner(setNaRecomendado, d.naRecomendado)
+        poner(setNaAportado, d.naAportado)
+        if (d.sodioMg != null) setSodioMg(d.sodioMg)
+      })
+      .catch(() => {
+        // Sin borrador el panel funciona como siempre. No se enseña error:
+        // el profesional no pidio esto y no hay nada que pueda hacer.
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setBorradorCargado(true)
+      })
+
+    return () => ctrl.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [abierto, pacienteId])
 
   // Precarga de la última medición. No bloquea: el panel se muestra ya y
   // los datos entran cuando llega el fetch.
@@ -279,8 +581,15 @@ export function PanelCalculadora({
     set(setCadera, medicion.caderaCm)
     set(setBraquial, medicion.brazoCm)
     // La MLG medida manda sobre la derivada del % de grasa: viene de
-    // bioimpedancia o pliegues, no de una resta (R42).
-    set(setMlg, medicion.masaLibreGrasaKg)
+    // bioimpedancia o pliegues, no de una resta (R42). Y se marca como tal
+    // (CALC-2), para que el efecto de abajo no la reemplace por la calculada.
+    if (medicion.masaLibreGrasaKg != null) {
+      setMlg((v) => {
+        if (v !== '') return v
+        setMlgOrigen('medida')
+        return String(medicion.masaLibreGrasaKg)
+      })
+    }
     const hayAlgo =
       medicion.pesoKg != null ||
       medicion.tallaCm != null ||
@@ -381,20 +690,38 @@ export function PanelCalculadora({
   const pAjustado = pesoActualN !== null && piUtilN !== null ? pesoAjustado(pesoActualN, piUtilN) : null
   const pMetaImc = num(imcDeseado) !== null && tallaM !== null ? pesoMetaPorImc(num(imcDeseado) as number, tallaM) : null
 
-  /* ---- Masa libre de grasa (R42) ----
+  /* ---- Masa libre de grasa (R42, CALC-2) ----
    *
-   * Lo escrito manda. Si no hay nada escrito se deriva del peso y el % de
-   * grasa, que es la cuenta que haría el profesional a mano. Se deriva en
-   * vez de rellenar el campo para que se vea de dónde sale: un número que
-   * aparece solo en una casilla editable no se distingue de uno medido.
+   * Hasta R42 la MLG derivada se enseñaba como LECTURA y la casilla quedaba
+   * vacía, «para que se vea de dónde sale: un número que aparece solo en una
+   * casilla editable no se distingue de uno medido».
+   *
+   * CALC-2 pide rellenarla. La preocupación de aquel comentario sigue siendo
+   * cierta, así que la distinción no desaparece: se conserva en `mlgOrigen`,
+   * que la casilla dice con todas las letras —«calculada del peso y % de
+   * grasa», «medida del expediente» o «editada»— y que se persiste con el
+   * resto del borrador.
    */
   const pctGrasaN = num(pctGrasa)
-  const mlgEscrita = num(mlg)
   const mlgDerivada =
-    mlgEscrita === null && pesoActualN !== null && pctGrasaN !== null && pctGrasaN > 0 && pctGrasaN < 100
+    pesoActualN !== null && pctGrasaN !== null && pctGrasaN > 0 && pctGrasaN < 100
       ? round1(pesoActualN * (1 - pctGrasaN / 100))
       : null
-  const mlgN = mlgEscrita ?? mlgDerivada
+
+  /*
+   * Rellena la casilla con lo calculado mientras nadie la haya tocado.
+   *
+   * Solo cuando `mlgOrigen` es «calculada»: si el valor vino del expediente o
+   * lo escribió el profesional, cambiar el % de grasa NO debe pisarlo. Es la
+   * misma regla que protege «peso a utilizar» y «PI a utilizar».
+   */
+  useEffect(() => {
+    if (mlgOrigen !== 'calculada') return
+    const texto = mlgDerivada === null ? '' : String(mlgDerivada)
+    setMlg((v) => (v === texto ? v : texto))
+  }, [mlgDerivada, mlgOrigen])
+
+  const mlgN = num(mlg)
 
   const esCunningham = requiereMlg(metodoGeb)
   const conFactores = usaFactoresActividad(metodoGeb)
@@ -436,6 +763,31 @@ export function PanelCalculadora({
   const totalEnergetico = esCunningham ? getCunn : vet
 
   /**
+   * La regla de 7700 y el VET reajustado — CALC-3 y CALC-4.
+   *
+   * Se calcula en UN solo sitio y de ahí salen las dos cosas: la fila 9 de la
+   * tabla y el «VET reajustado» del resumen de requerimiento. Duplicar la
+   * resta en los dos sitios es como acaban dos números que deberían ser el
+   * mismo siendo distintos.
+   *
+   * El `useMemo` depende solo de lo que puede cambiarla —peso, talla, IMC
+   * deseado, meses y el total, que a su vez depende del método y los
+   * factores—, que es lo que pide el encargo al decir que se actualice cuando
+   * el profesional cambie esas cosas.
+   */
+  const regla: ReglaDe7700 = useMemo(
+    () =>
+      calcularReglaDe7700({
+        pesoActual: pesoActualN,
+        tallaM,
+        imcDeseado: num(imcDeseado),
+        meses: num(mesesRestriccion),
+        totalEnergetico,
+      }),
+    [pesoActualN, tallaM, imcDeseado, mesesRestriccion, totalEnergetico],
+  )
+
+  /**
    * Meta calórica prescrita: el «REQ a utilizar» de la Sección B, que es
    * el valor que viaja como `metaCalorica` a la prescripción dietética.
    *
@@ -458,6 +810,64 @@ export function PanelCalculadora({
       ? disponibilidadEnergetica(reqN, geeTotal, mlgN)
       : null
   const lecturaDE = de !== null ? interpretarDE(de) : null
+
+  /**
+   * Autoguardado del borrador — CALC-1.
+   *
+   * `activo` espera a `borradorCargado`: sin eso, el primer render escribiría
+   * el formulario vacío encima de lo que el servidor acaba de devolver.
+   *
+   * Se serializa TODO lo que el profesional puede escribir, incluidos los
+   * campos que hasta ahora se perdían al cerrar: peso usual, circunferencias,
+   * factores, peso y PI a utilizar, IMC deseado, sodio y los meses de CALC-3.
+   */
+  const borrador: BorradorCalculadora = useMemo(
+    () => ({
+      genero,
+      edad: edadStr,
+      pesoActual,
+      pesoUsual,
+      talla: tallaStr,
+      rodilla,
+      muneca,
+      braquial,
+      abdominal,
+      cadera,
+      pctGrasa,
+      mlg,
+      mlgOrigen,
+      metodoGeb,
+      pal,
+      ft,
+      fe,
+      geeFilas,
+      pesoUtilizar,
+      piUtilizar,
+      imcDeseado,
+      mesesRestriccion,
+      metodoDieta,
+      choPct,
+      protPct,
+      grasaPct,
+      reqDieta,
+      porciones,
+      naRecomendado,
+      naAportado,
+      sodioMg,
+    }),
+    [
+      genero, edadStr, pesoActual, pesoUsual, tallaStr, rodilla, muneca, braquial,
+      abdominal, cadera, pctGrasa, mlg, mlgOrigen, metodoGeb, pal, ft, fe, geeFilas,
+      pesoUtilizar, piUtilizar, imcDeseado, mesesRestriccion, metodoDieta, choPct,
+      protPct, grasaPct, reqDieta, porciones, naRecomendado, naAportado, sodioMg,
+    ],
+  )
+
+  const autoguardado = useAutoguardado({
+    valores: borrador,
+    activo: abierto && borradorCargado,
+    guardar: (v) => guardarCalculadora(pacienteId, v),
+  })
 
   // Prefills: peso a utilizar ← peso actual; PI a utilizar ← PI ADA
   // sugerido; REQ (Sección B) ← total energético. Solo mientras el campo
@@ -631,6 +1041,10 @@ export function PanelCalculadora({
                 Datos cargados del expediente
               </span>
             )}
+            {/* Indicador de autoguardado — CALC-1. Discreto a proposito: no
+                es una accion del profesional, es algo que pasa solo. El
+                unico estado que se señala con color es el fallo. */}
+            <IndicadorGuardado estado={autoguardado.estado} />
           </div>
           <button
             type="button"
@@ -684,12 +1098,31 @@ export function PanelCalculadora({
               <CampoNum id="abd" etiqueta="Circ. abdominal" ayuda="opcional" valor={abdominal} onChange={(v) => { setAbdominal(v); setHidratado(false) }} />
               <CampoNum id="cad" etiqueta="Circ. cadera" ayuda="opcional" valor={cadera} onChange={(v) => { setCadera(v); setHidratado(false) }} />
               <CampoNum id="grasa" etiqueta="% de grasa" ayuda="opcional" valor={pctGrasa} onChange={(v) => { setPctGrasa(v); setHidratado(false) }} />
+              {/*
+                CALC-2. La ayuda dice DE DONDE sale el numero, que es lo que
+                antes decia el hecho de que la casilla estuviera vacia. Ver
+                el comentario de `mlgOrigen` mas arriba.
+              */}
               <CampoNum
                 id="mlg"
                 etiqueta="Masa libre de grasa"
-                ayuda={mlgDerivada !== null ? `kg · ${mlgDerivada} estimada` : 'kg'}
+                ayuda={
+                  mlg === ''
+                    ? 'kg'
+                    : mlgOrigen === 'medida'
+                      ? 'kg · medida del expediente'
+                      : mlgOrigen === 'editada'
+                        ? 'kg · editada'
+                        : 'kg · calculada del peso y % de grasa'
+                }
                 valor={mlg}
-                onChange={(v) => { setMlg(v); setHidratado(false) }}
+                onChange={(v) => {
+                  setMlg(v)
+                  // Tocarla la convierte en suya: a partir de aqui ni el % de
+                  // grasa ni el expediente la vuelven a pisar.
+                  setMlgOrigen('editada')
+                  setHidratado(false)
+                }}
               />
             </div>
 
@@ -768,7 +1201,13 @@ export function PanelCalculadora({
                   <CampoNum id="fe" etiqueta="FE" ayuda="estrés" valor={fe} onChange={setFe} />
                 </>
               )}
-              <CampoNum id="putil" etiqueta="Peso a utilizar" ayuda="kg" valor={pesoUtilizar} onChange={setPesoUtilizar} />
+              {/* CALC-2. Cunningham parte de la masa libre de grasa y no usa
+                  peso, asi que pedirlo aqui es pedir un dato que no entra en
+                  ningun calculo. El «Peso actual» de la antropometria SI se
+                  mantiene: alimenta el IMC y la regla de 7700. */}
+              {!esCunningham && (
+                <CampoNum id="putil" etiqueta="Peso a utilizar" ayuda="kg" valor={pesoUtilizar} onChange={setPesoUtilizar} />
+              )}
               <CampoNum id="piutil" etiqueta="PI a utilizar" ayuda="kg" valor={piUtilizar} onChange={setPiUtilizar} />
               <CampoNum id="imcd" etiqueta="IMC deseado" valor={imcDeseado} onChange={setImcDeseado} />
             </div>
@@ -777,6 +1216,14 @@ export function PanelCalculadora({
               {pAjustado !== null && <Lectura etiqueta="Peso ajustado" valor={`${pAjustado} kg`} />}
               {pMetaImc !== null && <Lectura etiqueta="Peso meta (IMC deseado)" valor={`${pMetaImc} kg`} />}
             </div>
+
+            {/* CALC-3 — Regla de 7700, inmediatamente despues de las lecturas. */}
+            <TablaRegla
+              regla={regla}
+              meses={mesesRestriccion}
+              onMeses={setMesesRestriccion}
+              totalEnergetico={totalEnergetico}
+            />
 
             {/* A8 — Resumen de requerimiento: GEB/GER y el total. */}
             <div className="rounded-md border border-border bg-surface-2 p-2">
@@ -809,11 +1256,13 @@ export function PanelCalculadora({
                         resaltar
                       />
                       <p className="text-xs text-muted">El GET pasa como «REQ a utilizar» a la Sección B.</p>
+                      <VetReajustado regla={regla} total={totalEnergetico} />
                     </>
                   ) : (
                     <>
                       <Lectura etiqueta="VET (GEB × (FA+FT+FE−2))" valor={vet !== null ? `${vet} kcal` : '—'} resaltar />
                       <p className="text-xs text-muted">El VET pasa como «REQ a utilizar» a la Sección B.</p>
+                      <VetReajustado regla={regla} total={totalEnergetico} />
                     </>
                   )}
                 </div>

@@ -47,6 +47,14 @@ export default defineConfig({
         find: /^\.\.\/contexts\/CambiosSinGuardar$/,
         replacement: r('./verificacion/stub-cambios.tsx'),
       },
+      {
+        find: /^\.\.\/\.\.\/api\/calculadora$/,
+        replacement: r('./verificacion/stub-calculadora.ts'),
+      },
+      {
+        find: /^\.\.\/\.\.\/api\/valoracion$/,
+        replacement: r('./verificacion/stub-valoracion.ts'),
+      },
     ],
   },
   build: { outDir: r('./verificacion/dist'), emptyOutDir: true },

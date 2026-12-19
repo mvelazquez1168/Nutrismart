@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "verificar:7700": "tsx verificacion/verificar-regla-7700.ts",
+    "verificar:calculadora": "node verificacion/verificar-calculadora.mjs",
     "verificar:precarga": "tsx verificacion/verificar-precarga-menu.ts",
     "verificar:plan": "node verificacion/verificar-plan-editor.mjs",
     "verificar:lab2": "node verificacion/verificar-lab2.mjs"

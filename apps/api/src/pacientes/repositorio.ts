@@ -536,3 +536,67 @@ export async function darDeBaja(
   )
   return rows[0] ?? null
 }
+
+/* ------------------------------------------------------------------ */
+/* Borrador de la calculadora (CALC-1)                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Lee el borrador de la calculadora de un paciente.
+ *
+ * `null` = el paciente no existe o queda fuera del alcance de quien pregunta,
+ * igual que en el resto del módulo. Un paciente que existe pero nunca abrió la
+ * calculadora devuelve `{ datos: {}, actualizadoEn: null }`: la ausencia de
+ * borrador no es la ausencia del paciente.
+ */
+export async function obtenerCalculadora(
+  tenantId: string,
+  pacienteId: string,
+  restringirA: string | null,
+): Promise<{ datos: Record<string, unknown>; actualizadoEn: string | null } | null> {
+  const { rows } = await pool.query(
+    `select c.datos,
+            to_char(c.updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as actualizado_en
+       from paciente p
+       left join calculadora_estado c
+              on c.paciente_id = p.id and c.clinica_id = p.clinica_id
+      where p.id = $1 and p.clinica_id = $2
+        and ($3::uuid is null or p.nutricionista_id = $3)`,
+    [pacienteId, tenantId, restringirA],
+  )
+  const f = rows[0]
+  if (!f) return null
+  return {
+    datos: (f['datos'] as Record<string, unknown> | null) ?? {},
+    actualizadoEn: (f['actualizado_en'] as string | null) ?? null,
+  }
+}
+
+/**
+ * Guarda el borrador entero.
+ *
+ * Reemplaza, no mezcla: el documento se lee y se escribe completo desde una
+ * sola pantalla, y una fusión parcial haría que vaciar un campo no se
+ * guardara nunca —el campo ausente se leería como «no lo toques»—.
+ */
+export async function guardarCalculadora(
+  tenantId: string,
+  pacienteId: string,
+  restringirA: string | null,
+  datos: Record<string, unknown>,
+): Promise<{ actualizadoEn: string } | null> {
+  // El alcance se comprueba antes de escribir: `calculadora_estado` no tiene
+  // `nutricionista_id`, así que la acotación no cabe en su WHERE.
+  const visible = await obtenerCalculadora(tenantId, pacienteId, restringirA)
+  if (!visible) return null
+
+  const { rows } = await pool.query(
+    `insert into calculadora_estado (paciente_id, clinica_id, datos)
+     values ($1, $2, $3::jsonb)
+     on conflict (paciente_id, clinica_id)
+     do update set datos = excluded.datos, updated_at = now()
+     returning to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as actualizado_en`,
+    [pacienteId, tenantId, JSON.stringify(datos)],
+  )
+  return { actualizadoEn: rows[0]!['actualizado_en'] as string }
+}

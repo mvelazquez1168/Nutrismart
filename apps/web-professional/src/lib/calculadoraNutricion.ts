@@ -878,3 +878,176 @@ export interface DatosCalculadora {
    */
   sodioMg?: number | null
 }
+
+/* ================================================================== */
+/* Sección A-ter — Regla de 7700 y VET reajustado (CALC-3, CALC-4)     */
+/* ================================================================== */
+
+/**
+ * Kilocalorías que equivalen a un kilo de tejido adiposo.
+ *
+ * Es la constante clásica de la regla: 7700 kcal por kg. Como todo déficit
+ * teórico, describe el punto de partida de una prescripción, no lo que el
+ * cuerpo hará —la adaptación metabólica se come parte del déficit—. El número
+ * se usa para repartir, no para prometer.
+ */
+export const KCAL_POR_KG = 7700
+
+/** Días que se usan para repartir el déficit mensual. Mes comercial. */
+export const DIAS_POR_MES = 30
+
+/**
+ * Por debajo de esto, dos IMC son el mismo IMC.
+ *
+ * No es una tolerancia de gusto: es aritmética de coma flotante. Un paciente
+ * que ya está EXACTAMENTE en su IMC deseado puede dar una diferencia de
+ * 3,5e-15 puntos según cómo se haya llegado a la talla —`Math.sqrt(3)²` vale
+ * 2,9999999999999996, no 3—. Sin este umbral, ese caso enseña una tabla de
+ * pérdida con 0,0 kg y 0 kcal en vez de decir que no hay nada que perder, y el
+ * profesional ve filas donde debería ver una explicación.
+ *
+ * 1e-9 está nueve órdenes de magnitud por debajo del IMC más fino que alguien
+ * prescribe (0,1), así que no puede tapar una diferencia real.
+ */
+const EPSILON_IMC = 1e-9
+
+/**
+ * Por qué la regla no da números, cuando no los da.
+ *
+ * Se nombra el motivo en vez de devolver todo en null y dejar que la pantalla
+ * adivine: cada caso se explica distinto al profesional, y los tres son
+ * situaciones normales, no errores.
+ */
+export type MotivoSinRegla =
+  /** Falta el IMC deseado, o la talla, o el peso: no hay con qué empezar. */
+  | 'sin_datos'
+  /** El IMC deseado es igual o mayor que el actual: no hay nada que perder. */
+  | 'sin_perdida'
+  /** Falta el plazo, o es menor que un mes. */
+  | 'sin_meses'
+
+export interface ReglaDe7700 {
+  /** IMC actual. Solo lectura, viene de peso y talla. */
+  imc: number | null
+  /** IMC actual − IMC deseado. Null si no hay pérdida que repartir. */
+  puntosAPerder: number | null
+  /** IMC deseado × talla². */
+  pesoMeta: number | null
+  /** Puntos a perder × talla². Equivale a peso actual − peso meta. */
+  kgAPerder: number | null
+  /** Kg a perder × 7700. El total del periodo, no de un día. */
+  kcalARestringir: number | null
+  /** Lo que digita el profesional. */
+  meses: number | null
+  kcalPorMes: number | null
+  kcalPorDia: number | null
+  /** Total energético − kcal por día. Sin plazo, el total sin tocar. */
+  vetReajustado: number | null
+  /** Null cuando la regla sí dio números. */
+  motivo: MotivoSinRegla | null
+}
+
+/**
+ * La regla de 7700, de punta a punta — CALC-3 y CALC-4.
+ *
+ * ## Los pasos NO se redondean
+ *
+ * Cada fila se calcula sobre el valor exacto del anterior y el redondeo ocurre
+ * solo al pintar. Redondear por el camino hace que la tabla no cuadre consigo
+ * misma: con 11,3 en vez de 11,309393853, las kcal a restringir salen 87010 en
+ * vez de 87082, y el profesional ve dos números que no se siguen el uno del
+ * otro. Por eso esta función devuelve los valores crudos.
+ *
+ * ## Los tres casos en que no hay nada que repartir
+ *
+ * Ninguno es un error, y por eso ninguno devuelve números raros:
+ *
+ * 1. **`sin_datos`** — falta el IMC deseado, la talla o el peso. No se ha
+ *    pedido todavía: la tabla se enseña vacía.
+ * 2. **`sin_perdida`** — el IMC deseado es igual o mayor que el actual. Pasa
+ *    con un paciente que debe SUBIR de peso o mantenerse, y es una decisión
+ *    clínica legítima. Se devuelven `puntosAPerder` y los siguientes en null
+ *    en vez de negativos: un «−2,3 kg a perder» se lee como un error de la
+ *    aplicación, y «kcal a restringir» en negativo no significa nada.
+ * 3. **`sin_meses`** — no hay plazo, o es menor que uno. Las cuatro primeras
+ *    filas SÍ se calculan —el déficit total no depende del plazo— y solo se
+ *    quedan sin valor las tres que lo necesitan.
+ *
+ * En los tres, `vetReajustado` es el total sin tocar: mientras no haya un
+ * déficit repartido por día, el requerimiento es el que ya estaba.
+ */
+export function calcularReglaDe7700(opciones: {
+  /** Peso actual del paciente (kg). */
+  pesoActual: number | null
+  /** Talla en metros. */
+  tallaM: number | null
+  imcDeseado: number | null
+  meses: number | null
+  /** El total que hoy baja a la Sección B: GET con Cunningham, VET con el resto. */
+  totalEnergetico: number | null
+}): ReglaDe7700 {
+  const { pesoActual, tallaM, imcDeseado, meses, totalEnergetico } = opciones
+
+  const vacia: ReglaDe7700 = {
+    imc: null,
+    puntosAPerder: null,
+    pesoMeta: null,
+    kgAPerder: null,
+    kcalARestringir: null,
+    meses: null,
+    kcalPorMes: null,
+    kcalPorDia: null,
+    // Sin déficit repartido, el requerimiento es el que ya había.
+    vetReajustado: totalEnergetico,
+    motivo: 'sin_datos',
+  }
+
+  if (pesoActual === null || pesoActual <= 0) return vacia
+  if (tallaM === null || tallaM <= 0) return vacia
+
+  const tallaCuadrado = tallaM * tallaM
+  const imcActual = pesoActual / tallaCuadrado
+
+  if (imcDeseado === null || imcDeseado <= 0) return { ...vacia, imc: imcActual }
+
+  const puntos = imcActual - imcDeseado
+  const pesoMeta = imcDeseado * tallaCuadrado
+
+  // El IMC deseado no pide bajar: se enseña la meta —que es informativa— y se
+  // para ahí. Ver el caso 2 de arriba, y `EPSILON_IMC` para el porqué del
+  // umbral en vez de un `<= 0` pelado.
+  if (puntos <= EPSILON_IMC) {
+    return { ...vacia, imc: imcActual, pesoMeta, motivo: 'sin_perdida' }
+  }
+
+  const kgAPerder = puntos * tallaCuadrado
+  const kcalARestringir = kgAPerder * KCAL_POR_KG
+
+  const base = {
+    imc: imcActual,
+    puntosAPerder: puntos,
+    pesoMeta,
+    kgAPerder,
+    kcalARestringir,
+    vetReajustado: totalEnergetico,
+  }
+
+  // Un plazo de medio mes no es un plazo: repartir el déficit entre 0,5 daría
+  // el doble del total y un «VET reajustado» negativo con apariencia de
+  // cálculo. Se exige al menos un mes.
+  if (meses === null || meses < 1) {
+    return { ...base, meses: null, kcalPorMes: null, kcalPorDia: null, motivo: 'sin_meses' }
+  }
+
+  const kcalPorMes = kcalARestringir / meses
+  const kcalPorDia = kcalPorMes / DIAS_POR_MES
+
+  return {
+    ...base,
+    meses,
+    kcalPorMes,
+    kcalPorDia,
+    vetReajustado: totalEnergetico === null ? null : totalEnergetico - kcalPorDia,
+    motivo: null,
+  }
+}
