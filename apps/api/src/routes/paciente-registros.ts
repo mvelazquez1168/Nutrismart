@@ -27,7 +27,16 @@ const TIPOS_COMIDA = [
 ] as const
 type TipoComida = (typeof TIPOS_COMIDA)[number]
 
-const TIPOS_METRICA = ['peso', 'presion_arterial', 'glucosa', 'otro'] as const
+const TIPOS_METRICA = [
+  'peso',
+  'presion_arterial',
+  'glucosa',
+  // R58, ola 2. Ver `ANCLADAS_AL_DIA` para la diferencia de fondo entre las
+  // dos: el sueño es una calificacion del dia, el ejercicio es una sesion.
+  'ejercicio',
+  'sueno',
+  'otro',
+] as const
 type TipoMetrica = (typeof TIPOS_METRICA)[number]
 
 /** Unidad por defecto de cada métrica, para no fiarse de la del cliente. */
@@ -35,8 +44,49 @@ const UNIDAD: Record<TipoMetrica, string> = {
   peso: 'kg',
   presion_arterial: 'mmHg',
   glucosa: 'mg/dL',
+  // Cada registro de ejercicio es UNA sesion y su valor son los minutos que
+  // duro. Asi se pueden contar las sesiones y sumar los minutos; si el valor
+  // fuera «minutos del dia» no se podria hacer ni lo uno ni lo otro.
+  ejercicio: 'min',
+  // Escala de 1 a 10. La unidad se deja vacia a proposito: «7 puntos» no se
+  // dice, y «7 /10» lo pinta la pantalla.
+  sueno: '',
   otro: '',
 }
+
+/** Rango que acepta cada métrica. Los que no están aquí usan el general. */
+const RANGO: Partial<Record<TipoMetrica, { min: number; max: number }>> = {
+  // Lo que cabe en un dia. Un numero mayor es un error de dedo.
+  ejercicio: { min: 1, max: 1440 },
+  sueno: { min: 1, max: 10 },
+}
+
+/**
+ * Las métricas que se anclan al MEDIODÍA del día medido.
+ *
+ * ## Por qué el mediodía
+ *
+ * Porque `uq_metrica_dedup` es `(paciente, tipo, medido_en, fuente)`: dos
+ * envíos del mismo día tienen que caer en el MISMO instante para que el
+ * segundo corrija al primero en vez de duplicarlo. Y porque el mediodía
+ * sobrevive a los husos horarios: con medianoche, un desplazamiento de seis
+ * horas manda la medición al día anterior.
+ *
+ * ## Por qué el ejercicio NO está aquí
+ *
+ * Porque cada registro de ejercicio es una SESIÓN, no una calificación del
+ * día: un paciente puede correr en la mañana y nadar en la tarde, y las dos
+ * valen. Anclándolas al mediodía, la segunda chocaría con la primera en el
+ * índice único y se perdería. Con su hora real son dos filas, se cuentan y
+ * sus minutos se suman.
+ *
+ * El sueño sí: «cómo dormí anoche» se contesta una vez al día, y volver a
+ * contestarlo es corregirse.
+ */
+const ANCLADAS_AL_DIA: readonly TipoMetrica[] = ['sueno']
+
+/** Zona de la clínica. El día del paciente, no el del servidor. */
+const ZONA_CLINICA = 'America/Costa_Rica'
 
 interface Pac {
   id: string
@@ -462,7 +512,21 @@ export async function registerPacienteRegistrosRoutes(app: FastifyInstance): Pro
         diastolica = d
       } else {
         const v = Number(b['valor'])
-        if (!Number.isFinite(v) || v <= 0 || v > 100000) {
+        const rango = RANGO[tipo]
+        if (rango) {
+          // Las métricas con rango propio se validan aquí para poder decir
+          // CUÁL es el rango. El CHECK de la 070 es la última defensa, pero
+          // su error es un mensaje de Postgres y no se le enseña a nadie.
+          if (!Number.isFinite(v) || v < rango.min || v > rango.max) {
+            return reply.code(400).send({
+              error: 'validacion',
+              message:
+                tipo === 'sueno'
+                  ? 'Califica tu sueño del 1 al 10'
+                  : `Indica los minutos de la sesión, entre ${rango.min} y ${rango.max}`,
+            })
+          }
+        } else if (!Number.isFinite(v) || v <= 0 || v > 100000) {
           return reply.code(400).send({ error: 'validacion', message: 'Indica un valor válido' })
         }
         valor = v
@@ -477,13 +541,56 @@ export async function registerPacienteRegistrosRoutes(app: FastifyInstance): Pro
         ? b['nota'].trim().slice(0, 500)
         : null
 
-      const medidoEn = typeof b['medidoEn'] === 'string' ? b['medidoEn'] : null
+      let medidoEn = typeof b['medidoEn'] === 'string' ? b['medidoEn'] : null
+
+      /*
+       * Anclaje al mediodía — R58, ola 2.
+       *
+       * Para las métricas de `ANCLADAS_AL_DIA`, lo que importa es el DÍA, no
+       * la hora: el instante lo decide el servidor sobre la fecha dada (o
+       * sobre hoy en la zona de la clínica), siempre a las 12:00. Así dos
+       * envíos del mismo día caen en el mismo instante y el `on conflict` de
+       * abajo convierte el segundo en una corrección del primero.
+       *
+       * La fecha la resuelve Postgres y no `new Date()` del servidor: el día
+       * del paciente es el de su clínica, no el del contenedor.
+       */
+      if (ANCLADAS_AL_DIA.includes(tipo)) {
+        const fechaPedida = typeof b['fecha'] === 'string' ? b['fecha'] : null
+        if (fechaPedida !== null && !/^\d{4}-\d{2}-\d{2}$/.test(fechaPedida)) {
+          return reply
+            .code(400)
+            .send({ error: 'validacion', message: 'La fecha debe ser AAAA-MM-DD' })
+        }
+        const { rows: dia } = await pool.query<{ ancla: string }>(
+          `select (coalesce($1::date, (now() at time zone $2)::date) + time '12:00')::text as ancla`,
+          [fechaPedida, ZONA_CLINICA],
+        )
+        medidoEn = dia[0]!.ancla
+      }
 
       try {
         const { rows } = await pool.query(
+          /*
+           * `on conflict` sobre `uq_metrica_dedup` — R58, ola 2.
+           *
+           * Solo puede dispararse con las métricas ancladas al día: son las
+           * únicas en las que dos envíos caen en el mismo instante. Cuando
+           * pasa, el segundo CORRIGE al primero, que es lo que significa
+           * volver a calificar la misma noche.
+           *
+           * Para el resto no cambia nada: con la hora real, dos sesiones de
+           * ejercicio del mismo día son dos instantes distintos y entran las
+           * dos.
+           */
           `insert into registro_metrica
              (clinica_id, paciente_id, tipo, valor, sistolica, diastolica, unidad, medido_en, nota)
            values ($1,$2,$3,$4,$5,$6,$7, coalesce($8::timestamptz, now()), $9)
+           on conflict (paciente_id, tipo, medido_en, fuente) where activo = true
+           do update set valor = excluded.valor,
+                         sistolica = excluded.sistolica,
+                         diastolica = excluded.diastolica,
+                         nota = excluded.nota
            returning id, tipo::text as tipo, valor, sistolica, diastolica, unidad, nota,
                      to_char(medido_en at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as medido_en`,
           [pac.clinica_id, pac.id, tipo, valor, sistolica, diastolica, unidad, medidoEn, nota],
