@@ -6202,3 +6202,69 @@ La pantalla dice «En breve deberías recibir un mensaje» tanto si el envío sa
 4. Botón **«Test connection»** de esa misma pantalla: manda un correo de prueba y es la forma más rápida de saber si el puerto 465 sale de la red del servidor.
 
 Si 465 estuviera bloqueado, Resend también escucha en 587 (`starttls = true`, `ssl = false`) y en 2465 / 2587.
+
+---
+
+# R57 — Sesión rota y borrador local de la valoración
+
+Rama `r55-agua-gamificacion`. Solo front (`apps/web-professional`); no se tocó la API ni el esquema.
+
+Dos protecciones para el incidente del 5 de noviembre de 2026: el token de Keycloak era válido, `/api/me` respondía 404 «sin profesional para este token» y el profesional siguió llenando una consulta cinco minutos. Cada guardado se rechazaba, la pantalla no decía nada, y lo escrito se perdió.
+
+| Qué | Dónde |
+|---|---|
+| Banner de sesión rota | `components/BannerSesionRota.tsx` + detección en `App.tsx` |
+| Borrador local | `contexts/BorradorValoracion.tsx`, enganchado en Antropometría, Clínico y Prescripción |
+
+El borrador se apoya en lo que ya existía: el `valores` y el `sucio` de `useCambiosSinGuardar` (R46) son, respectivamente, «lo que hay en pantalla» y «difiere de lo guardado». No hubo que inventar un segundo concepto de sucio.
+
+## Cómo se probó
+
+Entorno real: Postgres en el 5434, API en el 4001, Vite en el 5173, Keycloak compartido en el 8080. Navegador headless conducido por CDP, sesión de `ana@vida.cr`. Paciente **Ana Castro**, consulta **#20** (`2026-10-03`, en curso).
+
+### Borrador: el ciclo entero
+
+| Paso | Resultado |
+|---|---|
+| Escribir peso en Antropometría | Clave `nutrismart_draft_valoracion_cccccccc-…-cccccccccccc_2026-10-03` creada al instante |
+| Seguir escribiendo talla y cintura | **No** se reescribe: quedan en cola |
+| Esperar | Segunda escritura a los **30,005 s** exactos, con los tres campos |
+| Cambiar a Prescripción y escribir diagnóstico y objetivos | Las dos secciones conviven bajo una sola clave: `['antrop', 'conclusion']` |
+| Recargar | Aparece «Hay un borrador sin guardar del 12 nov, 17:50. ¿Restaurarlo?» con Restaurar y Descartar |
+| Restaurar | Peso 73.4, talla 161.5, cintura 88.2 de vuelta en los campos, **IMC recalculado a 28.14 «Sobrepeso»**; el aviso desaparece |
+| Guardar antropometría | La sección `antrop` sale del borrador; `conclusion` **sigue ahí**. En la base: `73.40 / 161.5 / 88.2 / 104.6 / 31.8`, IMC `28.14` |
+| Guardar conclusión | La clave desaparece entera. En la base: diagnóstico y objetivos de la consulta |
+
+### Banner de sesión rota
+
+Reproducido como el incidente, desalineando la ficha del profesional:
+
+```sql
+update profesional set keycloak_user_id='00000000-0000-0000-0000-0000000000ff'
+ where keycloak_user_id='364f4a9b-8f08-4599-a848-68ade4fa48e0';
+```
+
+| Caso | Esperado | Obtenido |
+|---|---|---|
+| `/api/me` → 404 | Banner | Banner fijo arriba, amarillo, por encima de la cabecera, con «Recargar ahora» |
+| Botón «Recargar ahora» | Recarga | La página recarga (centinela en `window` perdido) y el banner vuelve, porque la sesión sigue rota |
+| API apagada | **Sin** banner | Sin banner |
+| Ficha restaurada | Sin banner | Sin banner, sin aviso de borrador, sin claves en `localStorage` |
+
+## Tres defectos que solo aparecieron al ejecutarla
+
+**1 · El guardado se llevaba por delante el trabajo de las otras secciones.** El volcado escribía el mapa de secciones vivas como si fuera el conjunto completo, y solo apuntan las que están montadas y sucias. Con borrador de Antropometría y Prescripción, al recargar y restaurar solo Antropometría está montada: su primera escritura dejaba la clave con una sola sección y lo de Prescripción se perdía en la recarga siguiente. Justo lo que la función existe para evitar. Ahora el volcado **mezcla con lo que haya en disco** y quitar una sección es siempre explícito: `limpiar` cuando el servidor acepta, `descartar` con la clave entera.
+
+**2 · El banner saltaba al reiniciar la API.** El proxy de Vite convierte el `ECONNREFUSED` en un **500**, así que «fallo de red» llegaba al navegador como respuesta del servidor y la condición `status !== 0` lo daba por sesión rota. La detección se ciñó a **401, 403 y 404**, que son los tres estados con los que el servidor dice que no puede resolver al profesional. En producción no se nota —nginx sirve el front y el navegador llama a la API directo—, pero en desarrollo convertía cada reinicio en una alarma.
+
+**3 · Punto doble en el aviso.** `toLocaleString('es-CR')` termina la hora en «p. m.» y la frase sigue con otro punto: «del 12 nov, 05:50 p. m.. ¿Restaurarlo?». Se vio en la captura. `fechaHoraCorta` pasa a 24 horas.
+
+## Lo que el borrador NO guarda
+
+Laboratorios no está enganchado: son archivos y PDF. Y el saneador tira todo lo que no sea texto, número, booleano u objeto plano de esos, además de los textos de más de 10 000 caracteres. El `localStorage` tiene unos 5 MB para todo el origen.
+
+## Qué mirar si hay que repetirla
+
+El borrador **solo se escribe si el formulario está sucio**. Abrir una consulta y no tocar nada no deja nada en `localStorage`, y es lo correcto: un borrador idéntico a lo guardado ofrecería restaurar lo que ya está.
+
+Y la ventana de 30 s es real: tras el primer cambio hay que **esperar medio minuto** antes de leer `localStorage`, o solo se verá lo que se escribió en el primer volcado.

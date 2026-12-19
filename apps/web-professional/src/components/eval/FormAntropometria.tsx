@@ -24,6 +24,7 @@ import {
   type Sexo,
 } from '../../lib/composicion'
 import { useCambiosSinGuardar } from '../../contexts/CambiosSinGuardar'
+import { useBorradorSeccion } from '../../contexts/BorradorValoracion'
 import { Campo, claseControl } from '../Campo'
 import { GraficaComposicion } from './GraficaComposicion'
 import { AvisoPrecarga } from './BannerSeguimiento'
@@ -51,6 +52,12 @@ const BIA = [
   { clave: 'aguaCorporalPct', etiqueta: 'Agua corporal', unidad: '%' },
   { clave: 'anguloFase', etiqueta: 'Ángulo de fase', unidad: '°' },
 ] as const
+
+/** Un `Campos` recién leído de localStorage, o nada. */
+function esCampos(v: unknown): v is Campos {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false
+  return Object.values(v).every((x) => typeof x === 'string')
+}
 
 function n(v: string | undefined): number | null {
   if (v === undefined || v.trim() === '') return null
@@ -237,11 +244,33 @@ export function FormAntropometria({
   }
 
   // Aviso al salir con cambios sin guardar (R46).
-  const { marcarGuardado } = useCambiosSinGuardar({
+  const { marcarGuardado, sucio } = useCambiosSinGuardar({
     nombre: 'Antropometría',
     activo: !cargando && !bloqueada,
     valores: { campos, metodo, formula, pliegues },
     guardar: () => guardar(),
+  })
+
+  // Borrador local, por si el guardado no llega a la base (R57).
+  const { limpiarBorrador } = useBorradorSeccion({
+    seccion: 'antrop',
+    activo: !cargando && !bloqueada,
+    sucio,
+    valores: { campos, metodo, formula, pliegues },
+    restaurar: (b) => {
+      // Lo guardó este mismo formulario, pero viene de localStorage: se
+      // comprueba la forma antes de meterlo en el estado.
+      if (esCampos(b['campos'])) setCampos(b['campos'])
+      if (esCampos(b['pliegues'])) setPliegues(b['pliegues'])
+      if (b['metodo'] === 'bia' || b['metodo'] === 'pliegues' || b['metodo'] === '') {
+        setMetodo(b['metodo'])
+      }
+      const formulaGuardada = b['formula']
+      if (FORMULAS.some((f) => f.clave === formulaGuardada)) {
+        setFormula(formulaGuardada as Formula)
+      }
+      setOk(null)
+    },
   })
 
   async function guardar() {
@@ -278,6 +307,7 @@ export function FormAntropometria({
       )
       setHistorial(await getMediciones(pacienteId, 20))
       marcarGuardado()
+      limpiarBorrador()
       await onGuardado()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'No se pudo guardar la medición')

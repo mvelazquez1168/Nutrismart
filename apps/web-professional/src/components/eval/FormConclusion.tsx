@@ -18,6 +18,7 @@ import {
 } from '../../api/valoracion'
 import { getHistorial } from '../../api/clinico'
 import { useCambiosSinGuardar } from '../../contexts/CambiosSinGuardar'
+import { useBorradorSeccion } from '../../contexts/BorradorValoracion'
 import { macrosEnGramos } from '../../lib/calculadora'
 import { Campo, claseControl } from '../Campo'
 import { PanelCalculadora, type DatosCalculadora } from './PanelCalculadora'
@@ -151,7 +152,7 @@ export function FormConclusion({
   }
 
   // Aviso al salir con cambios sin guardar (R46).
-  const { marcarGuardado } = useCambiosSinGuardar({
+  const { marcarGuardado, sucio } = useCambiosSinGuardar({
     nombre: 'Conclusiones',
     activo: !cargando && !bloqueada,
     valores: {
@@ -172,6 +173,85 @@ export function FormConclusion({
       datosCalculadora,
     },
     guardar: () => guardar(),
+  })
+
+  // Borrador local, por si el guardado no llega a la base (R57).
+  const { limpiarBorrador } = useBorradorSeccion({
+    seccion: 'conclusion',
+    activo: !cargando && !bloqueada,
+    sucio,
+    valores: {
+      diagnostico,
+      secundario,
+      observaciones,
+      objetivos,
+      justificacion,
+      recomendaciones,
+      kcal,
+      pct,
+      restricciones,
+      suplementos,
+      pesoObjetivo,
+      metaAgua,
+      fechaObjetivo,
+      acuerdos,
+      datosCalculadora,
+    },
+    restaurar: (b) => {
+      // Viene de localStorage: se comprueba la forma antes de entrar al
+      // estado, aunque lo haya escrito este mismo formulario.
+      if (typeof b['diagnostico'] === 'string') setDiagnostico(b['diagnostico'])
+      if (typeof b['secundario'] === 'string') setSecundario(b['secundario'])
+      if (typeof b['observaciones'] === 'string') setObservaciones(b['observaciones'])
+      if (typeof b['objetivos'] === 'string') setObjetivos(b['objetivos'])
+      if (typeof b['justificacion'] === 'string') setJustificacion(b['justificacion'])
+      if (Array.isArray(b['recomendaciones'])) {
+        setRecomendaciones(b['recomendaciones'].filter((x): x is string => typeof x === 'string'))
+      }
+      if (typeof b['kcal'] === 'string') setKcal(b['kcal'])
+      const pctGuardado = b['pct'] as Partial<Record<'proteina' | 'cho' | 'grasa', unknown>> | undefined
+      if (
+        typeof pctGuardado?.proteina === 'number' &&
+        typeof pctGuardado.cho === 'number' &&
+        typeof pctGuardado.grasa === 'number'
+      ) {
+        setPct({
+          proteina: pctGuardado.proteina,
+          cho: pctGuardado.cho,
+          grasa: pctGuardado.grasa,
+        })
+      }
+      if (Array.isArray(b['restricciones'])) {
+        setRestricciones(b['restricciones'].filter((x): x is string => typeof x === 'string'))
+      }
+      if (typeof b['suplementos'] === 'string') setSuplementos(b['suplementos'])
+      if (typeof b['pesoObjetivo'] === 'string') setPesoObjetivo(b['pesoObjetivo'])
+      if (typeof b['metaAgua'] === 'string') setMetaAgua(b['metaAgua'])
+      if (typeof b['fechaObjetivo'] === 'string') setFechaObjetivo(b['fechaObjetivo'])
+      if (Array.isArray(b['acuerdos'])) {
+        setAcuerdos(
+          b['acuerdos'].filter(
+            (a): a is Acuerdo =>
+              typeof a === 'object' && a !== null && typeof (a as Acuerdo).texto === 'string',
+          ),
+        )
+      }
+      /*
+       * El bloque de la calculadora se restaura tal cual o no se restaura.
+       * Es lo que alimenta el encabezado del plan, y la mitad de sus
+       * campos no serviría de nada: se recalcula abriendo la calculadora.
+       */
+      const calculoGuardado = b['datosCalculadora']
+      if (calculoGuardado === null) setDatosCalculadora(null)
+      else if (
+        typeof calculoGuardado === 'object' &&
+        !Array.isArray(calculoGuardado) &&
+        typeof (calculoGuardado as DatosCalculadora).metaCalorica === 'number'
+      ) {
+        setDatosCalculadora(calculoGuardado as DatosCalculadora)
+      }
+      setOk(false)
+    },
   })
 
   async function guardar() {
@@ -201,6 +281,7 @@ export function FormConclusion({
       })
       setOk(true)
       marcarGuardado()
+      limpiarBorrador()
       await onGuardado()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'No se pudo guardar la conclusión')

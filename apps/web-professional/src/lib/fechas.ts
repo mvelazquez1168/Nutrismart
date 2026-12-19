@@ -132,6 +132,28 @@ export function tiempoRelativo(iso: string): string {
   return instante.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' })
 }
 
+/**
+ * '12 nov, 17:50'. Día y hora, cortos.
+ *
+ * Para avisos donde las dos cosas importan: «un borrador del 12 nov» no
+ * distingue entre dos intentos de la misma mañana.
+ *
+ * `hour12: false` a propósito. En es-CR el formato de 12 horas termina
+ * en «p. m.», con punto, y la frase del aviso sigue con otro: «del 12
+ * nov, 05:50 p. m.. ¿Restaurarlo?». Se vio en pantalla.
+ */
+export function fechaHoraCorta(iso: string): string {
+  const instante = new Date(iso)
+  if (Number.isNaN(instante.getTime())) return ''
+  return instante.toLocaleString(LOCALE, {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
+
 /** Hora si es de hoy; si no, el día. Para la lista de conversaciones. */
 export function horaOFecha(iso: string): string {
   const instante = new Date(iso)

@@ -18,6 +18,11 @@ import {
   type Seccion,
 } from '../api/valoracion'
 import type { PacienteDetalle } from '../api/tipos'
+import {
+  AvisoBorrador,
+  BorradorValoracionProvider,
+  borrarBorradorValoracion,
+} from '../contexts/BorradorValoracion'
 import { TabsValoracion } from '../components/eval/TabsValoracion'
 import { FormAntropometria } from '../components/eval/FormAntropometria'
 import { PanelBioquimica } from '../components/eval/PanelBioquimica'
@@ -83,6 +88,9 @@ export function ValoracionPaciente() {
     try {
       const c = await finalizarConsulta(id, consultaId)
       setConsulta(c)
+      // Finalizada no se edita: su borrador ya no se puede restaurar en
+      // ningún sitio y solo ocuparía espacio (R57).
+      borrarBorradorValoracion(id, c.fechaConsulta)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'No se pudo finalizar la valoración')
     } finally {
@@ -120,155 +128,169 @@ export function ValoracionPaciente() {
   const faltan = SECCIONES_EXIGIDAS.filter((s) => completas[s] !== true)
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      <Link to={`/pacientes/${id}`} className="inline-block text-sm text-muted hover:text-ink">
-        ← Expediente
-      </Link>
+    /*
+     * Borrador local de la valoración (R57). Envuelve la pantalla entera
+     * porque las secciones son hermanas y comparten una sola clave: el
+     * borrador es de la consulta, no de un formulario.
+     *
+     * La fecha es la de la CONSULTA, no la de hoy: una consulta abierta
+     * ayer y dejada a medias conserva su propio borrador.
+     */
+    <BorradorValoracionProvider pacienteId={id} fecha={consulta.fechaConsulta}>
+      <div className="mx-auto max-w-5xl space-y-5">
+        <Link to={`/pacientes/${id}`} className="inline-block text-sm text-muted hover:text-ink">
+          ← Expediente
+        </Link>
 
-      <header className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-border bg-surface p-5">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold text-ink">{paciente?.nombre ?? 'Paciente'}</h1>
-            <span
-              className="rounded-pill px-2.5 py-0.5 text-xs font-semibold"
-              style={{
-                color: finalizada ? 'var(--status-normal)' : 'var(--status-alert)',
-                backgroundColor: `color-mix(in srgb, ${
-                  finalizada ? 'var(--status-normal)' : 'var(--status-alert)'
-                } 14%, transparent)`,
-              }}
-            >
-              {finalizada ? 'Finalizada' : 'En curso'}
-            </span>
+        <header className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-border bg-surface p-5">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold text-ink">{paciente?.nombre ?? 'Paciente'}</h1>
+              <span
+                className="rounded-pill px-2.5 py-0.5 text-xs font-semibold"
+                style={{
+                  color: finalizada ? 'var(--status-normal)' : 'var(--status-alert)',
+                  backgroundColor: `color-mix(in srgb, ${
+                    finalizada ? 'var(--status-normal)' : 'var(--status-alert)'
+                  } 14%, transparent)`,
+                }}
+              >
+                {finalizada ? 'Finalizada' : 'En curso'}
+              </span>
+            </div>
+            <p className="mt-0.5 text-sm text-muted">
+              Consulta #{consulta.numeroConsulta} ·{' '}
+              {etiquetaTipoConsulta(consulta.tipo)} · {consulta.fechaConsulta}
+            </p>
           </div>
-          <p className="mt-0.5 text-sm text-muted">
-            Consulta #{consulta.numeroConsulta} ·{' '}
-            {etiquetaTipoConsulta(consulta.tipo)} · {consulta.fechaConsulta}
+
+          {!finalizada && (
+            <button
+              type="button"
+              onClick={() => void finalizar()}
+              disabled={finalizando || faltan.length > 0}
+              title={
+                faltan.length > 0
+                  ? `Faltan por completar: ${faltan
+                      .map((f) => SECCIONES.find((s) => s.clave === f)?.etiqueta ?? f)
+                      .join(', ')}`
+                  : undefined
+              }
+              className="rounded-md bg-primary px-5 py-2 text-sm font-semibold text-white hover:bg-primary-hover disabled:opacity-60"
+            >
+              {finalizando ? 'Finalizando…' : 'Finalizar valoración'}
+            </button>
+          )}
+        </header>
+
+        {finalizada && (
+          <p className="rounded-md border border-border bg-surface-2 p-3 text-sm text-muted">
+            Esta valoración está finalizada: se conserva como registro de lo que se valoró y no se
+            puede editar.
           </p>
-        </div>
-
-        {!finalizada && (
-          <button
-            type="button"
-            onClick={() => void finalizar()}
-            disabled={finalizando || faltan.length > 0}
-            title={
-              faltan.length > 0
-                ? `Faltan por completar: ${faltan
-                    .map((f) => SECCIONES.find((s) => s.clave === f)?.etiqueta ?? f)
-                    .join(', ')}`
-                : undefined
-            }
-            className="rounded-md bg-primary px-5 py-2 text-sm font-semibold text-white hover:bg-primary-hover disabled:opacity-60"
-          >
-            {finalizando ? 'Finalizando…' : 'Finalizar valoración'}
-          </button>
         )}
-      </header>
 
-      {finalizada && (
-        <p className="rounded-md border border-border bg-surface-2 p-3 text-sm text-muted">
-          Esta valoración está finalizada: se conserva como registro de lo que se valoró y no se
-          puede editar.
-        </p>
-      )}
+        {error && (
+          <p
+            role="alert"
+            className="rounded-md border border-[color:var(--status-critical)] bg-surface p-3 text-sm text-ink"
+          >
+            {error}
+          </p>
+        )}
 
-      {error && (
-        <p
-          role="alert"
-          className="rounded-md border border-[color:var(--status-critical)] bg-surface p-3 text-sm text-ink"
-        >
-          {error}
-        </p>
-      )}
+        {seguimiento && anterior && (
+          <>
+            <BannerSeguimiento anterior={anterior} />
+            {/* Antes de las pestañas: lo primero al abrir un seguimiento es
+                qué ha pasado desde la última vez. */}
+            <DashboardDeltaConsultas pacienteId={id} consultaId={consultaId} />
+          </>
+        )}
 
-      {seguimiento && anterior && (
-        <>
-          <BannerSeguimiento anterior={anterior} />
-          {/* Antes de las pestañas: lo primero al abrir un seguimiento es
-              qué ha pasado desde la última vez. */}
-          <DashboardDeltaConsultas pacienteId={id} consultaId={consultaId} />
-        </>
-      )}
+        {/* Antes de las pestañas: restaurar o descartar se decide al abrir,
+            no después de haber escrito encima. */}
+        {!finalizada && <AvisoBorrador />}
 
-      <TabsValoracion activa={tab} completas={completas} onCambiar={setTab} />
+        <TabsValoracion activa={tab} completas={completas} onCambiar={setTab} />
 
-      {tab === 'antrop' && (
-        <FormAntropometria
-          pacienteId={id}
-          consultaId={consultaId}
-          edad={paciente?.edad ?? null}
-          sexo={(paciente?.sexoBiologico ?? null) as never}
-          bloqueada={finalizada}
-          anterior={seguimiento ? (anterior?.antropometria ?? null) : null}
-          fechaAnterior={seguimiento ? (anterior?.consulta.fechaConsulta ?? null) : null}
-          onGuardado={refrescar}
-        />
-      )}
-      {tab === 'bioquim' && (
-        <PanelBioquimica
-          pacienteId={id}
-          sexoPaciente={paciente?.sexoBiologico ?? null}
-          consultaId={consultaId}
-          bloqueada={finalizada}
-          onGuardado={refrescar}
-        />
-      )}
-      {tab === 'clinico' && (
-        <div className="space-y-6">
-          <FormHistorialClinico
+        {tab === 'antrop' && (
+          <FormAntropometria
+            pacienteId={id}
+            consultaId={consultaId}
+            edad={paciente?.edad ?? null}
+            sexo={(paciente?.sexoBiologico ?? null) as never}
+            bloqueada={finalizada}
+            anterior={seguimiento ? (anterior?.antropometria ?? null) : null}
+            fechaAnterior={seguimiento ? (anterior?.consulta.fechaConsulta ?? null) : null}
+            onGuardado={refrescar}
+          />
+        )}
+        {tab === 'bioquim' && (
+          <PanelBioquimica
+            pacienteId={id}
+            sexoPaciente={paciente?.sexoBiologico ?? null}
+            consultaId={consultaId}
+            bloqueada={finalizada}
+            onGuardado={refrescar}
+          />
+        )}
+        {tab === 'clinico' && (
+          <div className="space-y-6">
+            <FormHistorialClinico
+              pacienteId={id}
+              consultaId={consultaId}
+              bloqueada={finalizada}
+              fechaAnterior={seguimiento ? (anterior?.consulta.fechaConsulta ?? null) : null}
+              onGuardado={refrescar}
+            />
+            {/* Hábitos del paciente (R36). Bloque aparte y con su propio
+                botón: se guardan en la ficha del paciente, no en el
+                historial de esta consulta. */}
+            <HabitosClinicos pacienteId={id} bloqueada={finalizada} />
+            {/* Observaciones del historial (R44). Después de Hábitos y con
+                su propio botón, por el mismo motivo: no se guardan con el
+                formulario del historial. */}
+            <ObservacionesHistorial pacienteId={id} bloqueada={finalizada} />
+          </div>
+        )}
+        {tab === 'dietetico' && (
+          <TabsDietetico
             pacienteId={id}
             consultaId={consultaId}
             bloqueada={finalizada}
             fechaAnterior={seguimiento ? (anterior?.consulta.fechaConsulta ?? null) : null}
             onGuardado={refrescar}
           />
-          {/* Hábitos del paciente (R36). Bloque aparte y con su propio
-              botón: se guardan en la ficha del paciente, no en el
-              historial de esta consulta. */}
-          <HabitosClinicos pacienteId={id} bloqueada={finalizada} />
-          {/* Observaciones del historial (R44). Después de Hábitos y con
-              su propio botón, por el mismo motivo: no se guardan con el
-              formulario del historial. */}
-          <ObservacionesHistorial pacienteId={id} bloqueada={finalizada} />
-        </div>
-      )}
-      {tab === 'dietetico' && (
-        <TabsDietetico
-          pacienteId={id}
-          consultaId={consultaId}
-          bloqueada={finalizada}
-          fechaAnterior={seguimiento ? (anterior?.consulta.fechaConsulta ?? null) : null}
-          onGuardado={refrescar}
-        />
-      )}
-      {tab === 'conclusion' && (
-        <div className="space-y-8">
-          <FormConclusion
-            pacienteId={id}
-            consultaId={consultaId}
-            edad={paciente?.edad ?? null}
-            sexo={paciente?.sexoBiologico ?? null}
-            alergias={paciente?.alergias ?? []}
-            bloqueada={finalizada}
-            onGuardado={refrescar}
-          />
-          <ResumenPlanPrescrito pacienteId={id} />
-        </div>
-      )}
+        )}
+        {tab === 'conclusion' && (
+          <div className="space-y-8">
+            <FormConclusion
+              pacienteId={id}
+              consultaId={consultaId}
+              edad={paciente?.edad ?? null}
+              sexo={paciente?.sexoBiologico ?? null}
+              alergias={paciente?.alergias ?? []}
+              bloqueada={finalizada}
+              onGuardado={refrescar}
+            />
+            <ResumenPlanPrescrito pacienteId={id} />
+          </div>
+        )}
 
-      {/* Atajo de vuelta cuando la valoración ya se cerró. */}
-      {finalizada && (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => navigate(`/pacientes/${id}`)}
-            className="rounded-md border border-border px-4 py-2 text-sm font-medium text-ink hover:bg-surface-2"
-          >
-            Volver al expediente
-          </button>
-        </div>
-      )}
-    </div>
+        {/* Atajo de vuelta cuando la valoración ya se cerró. */}
+        {finalizada && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => navigate(`/pacientes/${id}`)}
+              className="rounded-md border border-border px-4 py-2 text-sm font-medium text-ink hover:bg-surface-2"
+            >
+              Volver al expediente
+            </button>
+          </div>
+        )}
+      </div>
+    </BorradorValoracionProvider>
   )
 }

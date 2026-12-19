@@ -18,6 +18,7 @@ import {
   type Historial,
 } from '../../api/clinico'
 import { useCambiosSinGuardar } from '../../contexts/CambiosSinGuardar'
+import { useBorradorSeccion } from '../../contexts/BorradorValoracion'
 import { Campo, claseControl } from '../Campo'
 import { InputNumero } from '../InputNumero'
 import { FormFarmacologia } from './FormFarmacologia'
@@ -39,6 +40,16 @@ type Antecedente = { condicion: string; parientes?: string }
  * escribir una letra llamaba a `setApf`, el render remontaba el bloque y
  * había que volver a hacer clic para la letra siguiente.
  */
+/* Guardas para leer un borrador de localStorage: lo escribió este mismo
+   formulario, pero entre medias pudo pasar cualquier cosa (R57). */
+function esAntecedente(v: unknown): v is Antecedente {
+  return typeof v === 'object' && v !== null && typeof (v as Antecedente).condicion === 'string'
+}
+
+function esObjeto(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
 function Bloque({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
     <section className="space-y-3 rounded-lg border border-border bg-surface p-5">
@@ -172,7 +183,7 @@ export function FormHistorialClinico({
    * y `likertRetirado` quedan fuera a propósito: viajan de vuelta tal como
    * llegaron y no los toca nadie, así que no son un cambio del profesional.
    */
-  const { marcarGuardado } = useCambiosSinGuardar({
+  const { marcarGuardado, sucio } = useCambiosSinGuardar({
     nombre: 'Clínico',
     activo: !cargando && !bloqueada,
     valores: {
@@ -189,6 +200,57 @@ export function FormHistorialClinico({
       likert,
     },
     guardar: () => guardar(),
+  })
+
+  /**
+   * Borrador local, por si el guardado no llega a la base (R57).
+   *
+   * Los mismos valores del aviso de arriba, y por el mismo motivo quedan
+   * fuera las tres refs: viajan de vuelta tal como llegaron del servidor,
+   * así que no hay nada del profesional que salvar en ellas.
+   */
+  const { limpiarBorrador } = useBorradorSeccion({
+    seccion: 'clinico',
+    activo: !cargando && !bloqueada,
+    sucio,
+    valores: {
+      apf,
+      app,
+      sesiones,
+      duracion,
+      actividadDetalle,
+      fuma,
+      alcohol,
+      otrasSustancias,
+      sintomas,
+      giDetalle,
+      likert,
+    },
+    restaurar: (b) => {
+      // Viene de localStorage: se comprueba la forma antes de entrar al
+      // estado, aunque lo haya escrito este mismo formulario.
+      if (Array.isArray(b['apf'])) setApf(b['apf'].filter(esAntecedente))
+      if (Array.isArray(b['app'])) setApp(b['app'].filter(esAntecedente))
+      if (typeof b['sesiones'] === 'string') setSesiones(b['sesiones'])
+      if (typeof b['duracion'] === 'string') setDuracion(b['duracion'])
+      if (typeof b['actividadDetalle'] === 'string') setActividadDetalle(b['actividadDetalle'])
+      if (typeof b['fuma'] === 'boolean' || b['fuma'] === null) setFuma(b['fuma'])
+      if (typeof b['alcohol'] === 'boolean' || b['alcohol'] === null) setAlcohol(b['alcohol'])
+      if (typeof b['otrasSustancias'] === 'string') setOtrasSustancias(b['otrasSustancias'])
+      if (Array.isArray(b['sintomas'])) {
+        setSintomas(b['sintomas'].filter((x): x is string => typeof x === 'string'))
+      }
+      if (typeof b['giDetalle'] === 'string') setGiDetalle(b['giDetalle'])
+      const likertGuardado = b['likert']
+      if (esObjeto(likertGuardado)) {
+        setLikert(
+          Object.fromEntries(
+            Object.entries(likertGuardado).filter(([, v]) => typeof v === 'number'),
+          ) as Record<string, number>,
+        )
+      }
+      setOk(false)
+    },
   })
 
   async function guardar() {
@@ -217,6 +279,7 @@ export function FormHistorialClinico({
       // Este formulario no recarga del servidor al guardar, así que la
       // referencia se puede tomar aquí mismo (R46).
       marcarGuardado()
+      limpiarBorrador()
       await onGuardado()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'No se pudo guardar el historial')

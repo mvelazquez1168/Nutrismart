@@ -27,6 +27,8 @@ import { ReglasNotificacion } from './pages/ReglasNotificacion'
 import { ValoracionPaciente } from './pages/ValoracionPaciente'
 import { ClinicasPage } from './pages/superadmin/ClinicasPage'
 import { getMe } from './api/pacientes'
+import { ApiError } from './api/client'
+import { BannerSesionRota } from './components/BannerSesionRota'
 import { ROL_ADMIN_CLINICA, ROL_SUPER_ADMIN } from './api/tipos'
 import { SinPermisoAdmin } from './components/SinPermisoAdmin'
 import type { Me } from './api/tipos'
@@ -37,6 +39,28 @@ function Centrado({ children }: { children: ReactNode }) {
       <div className="max-w-md text-center">{children}</div>
     </div>
   )
+}
+
+/**
+ * ¿Este fallo de `/api/me` significa que la sesión está rota? (R57)
+ *
+ * Solo los tres estados con los que el servidor dice que NO puede
+ * resolver al profesional: 401 (token inválido), 403 (sin permiso) y 404
+ * —el `profesional_no_encontrado` del incidente del 5 de noviembre, con
+ * el token válido y la ficha desalineada—.
+ *
+ * Fuera quedan dos casos, por motivos distintos:
+ *
+ * · `status === 0` es fallo de red —el portátil que cambia de wifi— y se
+ *   arregla solo; sacar el banner ahí enseñaría a ignorarlo.
+ *
+ * · **5xx tampoco.** Se probó con la API apagada: el proxy de Vite
+ *   convierte el ECONNREFUSED en un 500, así que reiniciar la API en
+ *   desarrollo sacaba el banner. Un servidor con problemas no es una
+ *   sesión rota, y cada formulario ya explica su propio error.
+ */
+function esSesionRota(e: unknown): boolean {
+  return e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404)
 }
 
 /** Sección de la barra lateral que corresponde a la ruta actual. */
@@ -111,19 +135,61 @@ function Contenido() {
   const { yo, cargado: cargadoYo } = useYo(estado === 'autenticado' && tieneClinica)
   const [me, setMe] = useState<Me | null>(null)
   const [errorMe, setErrorMe] = useState<string | null>(null)
+  /**
+   * Sesión rota: el token vale, pero el servidor no resuelve al
+   * profesional (R57).
+   *
+   * Mientras esto está en true, cualquier guardado que intente el
+   * profesional se va a rechazar igual. Ver `BannerSesionRota`.
+   */
+  const [sesionRota, setSesionRota] = useState(false)
 
   useEffect(() => {
     if (estado !== 'autenticado' || !tieneClinica) return
 
     const ctrl = new AbortController()
     getMe(ctrl.signal)
-      .then(setMe)
+      .then((perfilApi) => {
+        setMe(perfilApi)
+        setErrorMe(null)
+        setSesionRota(false)
+      })
       .catch((e: unknown) => {
         if (ctrl.signal.aborted) return
         setErrorMe(e instanceof Error ? e.message : 'No se pudo cargar el perfil')
+        if (esSesionRota(e)) setSesionRota(true)
       })
     return () => ctrl.abort()
   }, [estado, tieneClinica])
+
+  /**
+   * Revalidación al volver a la pestaña.
+   *
+   * `/api/me` se pide una vez al montar, y la sesión del incidente se
+   * rompió con la aplicación ya abierta: sin esto el banner solo aparece
+   * si alguien recarga, que es justo lo que no hizo nadie.
+   *
+   * Volver a la pestaña es el momento natural —se vuelve del correo, de
+   * la agenda en papel— y no es un sondeo: no hay temporizador, no hay
+   * tráfico mientras se trabaja. Una vez roto no se vuelve a preguntar:
+   * el banner no se puede cerrar y lo único que lo quita es la recarga.
+   */
+  useEffect(() => {
+    if (estado !== 'autenticado' || !tieneClinica || sesionRota) return
+
+    let vivo = true
+    function alVolver() {
+      if (document.visibilityState !== 'visible') return
+      getMe().catch((e: unknown) => {
+        if (vivo && esSesionRota(e)) setSesionRota(true)
+      })
+    }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => {
+      vivo = false
+      document.removeEventListener('visibilitychange', alVolver)
+    }
+  }, [estado, tieneClinica, sesionRota])
 
   if (estado === 'cargando') {
     return (
@@ -197,114 +263,120 @@ function Contenido() {
   }
 
   return (
-    <BrandProvider clinicaId={perfil?.tenantId}>
-      {/*
-        `esAdmin` se le pasa al Shell: el menú y las rutas tienen que
-        responder lo mismo. Cuando el Shell lo calculaba por su cuenta
-        —del token—, Clínica, Equipo y Marca aparecían como enlaces vivos
-        y rebotaban a Pacientes.
-      */}
-      <Shell
-        seccionActiva={seccionDe(location.pathname)}
-        nombreClinica={me?.clinica.nombre ?? null}
-        esAdmin={esAdmin}
-        esSuperAdmin={esSuperAdmin}
-      >
+    <>
+      {/* Fuera del Shell y del BrandProvider a propósito: es `fixed`, no
+          depende de la marca y tiene que seguir en pie aunque lo de dentro
+          falle. */}
+      {sesionRota && <BannerSesionRota />}
+      <BrandProvider clinicaId={perfil?.tenantId}>
         {/*
-          El fallo de /api/me no bloquea la pantalla: solo deja el nombre de
-          la clinica sin mostrar. La lista de pacientes tiene su propio
-          manejo de error, y son dos peticiones independientes.
+          `esAdmin` se le pasa al Shell: el menú y las rutas tienen que
+          responder lo mismo. Cuando el Shell lo calculaba por su cuenta
+          —del token—, Clínica, Equipo y Marca aparecían como enlaces vivos
+          y rebotaban a Pacientes.
         */}
-        {errorMe && (
-          <p className="mb-4 rounded-md border border-border bg-surface p-3 text-sm text-muted">
-            No se pudo cargar el perfil: {errorMe}
-          </p>
-        )}
+        <Shell
+          seccionActiva={seccionDe(location.pathname)}
+          nombreClinica={me?.clinica.nombre ?? null}
+          esAdmin={esAdmin}
+          esSuperAdmin={esSuperAdmin}
+        >
+          {/*
+            El fallo de /api/me no bloquea la pantalla: solo deja el nombre de
+            la clinica sin mostrar. La lista de pacientes tiene su propio
+            manejo de error, y son dos peticiones independientes.
+          */}
+          {errorMe && !sesionRota && (
+            <p className="mb-4 rounded-md border border-border bg-surface p-3 text-sm text-muted">
+              No se pudo cargar el perfil: {errorMe}
+            </p>
+          )}
 
-        <Routes>
-          <Route path="/pacientes" element={<Pacientes />} />
-          <Route path="/pacientes/:id" element={<PacienteFicha />} />
-          <Route
-            path="/pacientes/:id/valoracion/:consultaId"
-            element={<ValoracionPaciente />}
-          />
-          <Route path="/agenda" element={<Agenda />} />
-          {/* Ambas son de cualquier profesional: los hilos son propios y
-              las reglas describen cómo trabaja la clínica entera. */}
-          <Route path="/mensajeria" element={<BandejaMensajes />} />
-          <Route path="/recursos" element={<Recursos />} />
-          <Route path="/monitoreo" element={<Monitoreo />} />
-          <Route path="/notificaciones/reglas" element={<ReglasNotificacion />} />
-          {/*
-            Sin permiso NO se rebota a Pacientes: se explica qué falta.
-            El rebote silencioso es lo que hacía que estos tres ítems del
-            menú «mostraran la lista de pacientes», sin forma de
-            distinguirlo de una ruta mal configurada.
-            No es la defensa: la API responde 403 igual.
-          */}
-          <Route
-            path="/ajustes/marca"
-            element={
-              esAdmin ? (
-                <MarcaPage />
-              ) : (
-                <SinPermisoAdmin seccion="Marca" yo={yo} cargado={cargadoYo} />
-              )
-            }
-          />
-          <Route
-            path="/ajustes/clinica"
-            element={
-              esAdmin ? (
-                <ClinicaPage />
-              ) : (
-                <SinPermisoAdmin seccion="Clínica" yo={yo} cargado={cargadoYo} />
-              )
-            }
-          />
-          <Route
-            path="/ajustes/equipo"
-            element={
-              esAdmin ? (
-                <EquipoPage />
-              ) : (
-                <SinPermisoAdmin seccion="Equipo" yo={yo} cargado={cargadoYo} />
-              )
-            }
-          />
-          <Route
-            path="/admin/dashboard"
-            element={
-              esAdmin ? (
-                <DashboardPage />
-              ) : (
-                <SinPermisoAdmin seccion="Dashboard" yo={yo} cargado={cargadoYo} />
-              )
-            }
-          />
-          {/*
-            Atajos de primer nivel para las tres secciones de
-            administración. El destino canónico sigue siendo `/ajustes/*`
-            —es lo que pinta el menú, lo que reconoce `seccionDe` y lo que
-            hay en los enlaces ya repartidos por la aplicación—, pero
-            `/clinica`, `/equipo` y `/marca` son las URL que uno teclea, y
-            caer en Pacientes al teclearlas era indistinguible de una ruta
-            mal configurada.
-          */}
-          <Route path="/clinica" element={<Navigate to="/ajustes/clinica" replace />} />
-          <Route path="/equipo" element={<Navigate to="/ajustes/equipo" replace />} />
-          <Route path="/marca" element={<Navigate to="/ajustes/marca" replace />} />
-          {/* Panel de plataforma: solo accesible con el rol super_admin. */}
-          <Route
-            path="/superadmin/clinicas"
-            element={esSuperAdmin ? <ClinicasPage /> : <Navigate to="/pacientes" replace />}
-          />
-          {/* Cualquier otra ruta cae en Pacientes: es la unica seccion
-              construida, y una pantalla de 404 aqui seria ruido. */}
-          <Route path="*" element={<Navigate to="/pacientes" replace />} />
-        </Routes>
-      </Shell>
-    </BrandProvider>
+          <Routes>
+            <Route path="/pacientes" element={<Pacientes />} />
+            <Route path="/pacientes/:id" element={<PacienteFicha />} />
+            <Route
+              path="/pacientes/:id/valoracion/:consultaId"
+              element={<ValoracionPaciente />}
+            />
+            <Route path="/agenda" element={<Agenda />} />
+            {/* Ambas son de cualquier profesional: los hilos son propios y
+                las reglas describen cómo trabaja la clínica entera. */}
+            <Route path="/mensajeria" element={<BandejaMensajes />} />
+            <Route path="/recursos" element={<Recursos />} />
+            <Route path="/monitoreo" element={<Monitoreo />} />
+            <Route path="/notificaciones/reglas" element={<ReglasNotificacion />} />
+            {/*
+              Sin permiso NO se rebota a Pacientes: se explica qué falta.
+              El rebote silencioso es lo que hacía que estos tres ítems del
+              menú «mostraran la lista de pacientes», sin forma de
+              distinguirlo de una ruta mal configurada.
+              No es la defensa: la API responde 403 igual.
+            */}
+            <Route
+              path="/ajustes/marca"
+              element={
+                esAdmin ? (
+                  <MarcaPage />
+                ) : (
+                  <SinPermisoAdmin seccion="Marca" yo={yo} cargado={cargadoYo} />
+                )
+              }
+            />
+            <Route
+              path="/ajustes/clinica"
+              element={
+                esAdmin ? (
+                  <ClinicaPage />
+                ) : (
+                  <SinPermisoAdmin seccion="Clínica" yo={yo} cargado={cargadoYo} />
+                )
+              }
+            />
+            <Route
+              path="/ajustes/equipo"
+              element={
+                esAdmin ? (
+                  <EquipoPage />
+                ) : (
+                  <SinPermisoAdmin seccion="Equipo" yo={yo} cargado={cargadoYo} />
+                )
+              }
+            />
+            <Route
+              path="/admin/dashboard"
+              element={
+                esAdmin ? (
+                  <DashboardPage />
+                ) : (
+                  <SinPermisoAdmin seccion="Dashboard" yo={yo} cargado={cargadoYo} />
+                )
+              }
+            />
+            {/*
+              Atajos de primer nivel para las tres secciones de
+              administración. El destino canónico sigue siendo `/ajustes/*`
+              —es lo que pinta el menú, lo que reconoce `seccionDe` y lo que
+              hay en los enlaces ya repartidos por la aplicación—, pero
+              `/clinica`, `/equipo` y `/marca` son las URL que uno teclea, y
+              caer en Pacientes al teclearlas era indistinguible de una ruta
+              mal configurada.
+            */}
+            <Route path="/clinica" element={<Navigate to="/ajustes/clinica" replace />} />
+            <Route path="/equipo" element={<Navigate to="/ajustes/equipo" replace />} />
+            <Route path="/marca" element={<Navigate to="/ajustes/marca" replace />} />
+            {/* Panel de plataforma: solo accesible con el rol super_admin. */}
+            <Route
+              path="/superadmin/clinicas"
+              element={esSuperAdmin ? <ClinicasPage /> : <Navigate to="/pacientes" replace />}
+            />
+            {/* Cualquier otra ruta cae en Pacientes: es la unica seccion
+                construida, y una pantalla de 404 aqui seria ruido. */}
+            <Route path="*" element={<Navigate to="/pacientes" replace />} />
+          </Routes>
+        </Shell>
+      </BrandProvider>
+    </>
   )
 }
 
