@@ -23,15 +23,24 @@ import { ApiError, cumplirAcuerdo, getPlan, type PlanPaciente } from '../lib/api
 import { entrar, initKeycloak } from '../lib/keycloak'
 import { NavBar } from '../components/NavBar'
 
-const RESTRICCIONES: Record<string, string> = {
-  bajo_sodio: 'Bajo en sodio',
-  sin_gluten: 'Sin gluten',
-  sin_lactosa: 'Sin lactosa',
-  vegetariana: 'Vegetariana',
-  vegana: 'Vegana',
-  renal: 'Renal',
-  diabetica: 'Para diabetes',
-  bajo_purinas: 'Bajo en purinas',
+/**
+ * Las recomendaciones, listas para pintar una viñeta por cada una — R58.
+ *
+ * El campo de la prescripción es un arreglo de textos, pero cada texto puede
+ * traer varios renglones: el profesional escribe en un área de texto y separa
+ * con Enter. Pintar el elemento entero dejaría tres consejos dentro de un solo
+ * punto, así que se parte también por salto de línea.
+ *
+ * Se descartan los renglones en blanco —un Enter de más no es una
+ * recomendación— y por eso esta función decide además si la tarjeta se pinta:
+ * un arreglo con un único elemento vacío no tiene contenido, aunque `length`
+ * diga que sí.
+ */
+function vinetas(recomendaciones: string[]): string[] {
+  return recomendaciones
+    .flatMap((r) => r.split('\n'))
+    .map((r) => r.trim())
+    .filter((r) => r !== '')
 }
 
 /** «2026-12-15» → «15 de diciembre de 2026». Una meta se lee, no se descifra. */
@@ -191,19 +200,25 @@ export function Plan() {
               )}
             </Tarjeta>
 
-            {plan.restricciones.length > 0 && (
-              <Tarjeta titulo="Qué evitar">
-                <ul className="flex flex-wrap gap-2">
-                  {plan.restricciones.map((r) => (
-                    <li
-                      key={r}
-                      className="rounded-pill px-3 py-1 text-xs font-medium"
-                      style={{
-                        color: 'var(--status-alert)',
-                        backgroundColor: 'color-mix(in srgb, var(--status-alert) 14%, transparent)',
-                      }}
-                    >
-                      {RESTRICCIONES[r] ?? r}
+            {/*
+              «Recomendaciones» — antes «Qué evitar» (R58).
+              Sale del campo de recomendaciones de la prescripción, no de
+              las restricciones: es lo que el profesional redacta PARA el
+              paciente. Ver `vinetas()` para el porqué del salto de línea.
+            */}
+            {vinetas(plan.recomendaciones).length > 0 && (
+              <Tarjeta titulo="Recomendaciones">
+                <ul className="space-y-2">
+                  {vinetas(plan.recomendaciones).map((r, i) => (
+                    <li key={`${i}-${r}`} className="flex items-start gap-2 text-sm text-ink">
+                      {/* Un punto, no una casilla: estas no se marcan. Una
+                          casilla invitaría a tocarlas y no pasaría nada,
+                          que es la peor respuesta a un toque. */}
+                      <span
+                        aria-hidden="true"
+                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-pill bg-primary"
+                      />
+                      <span className="leading-relaxed">{r}</span>
                     </li>
                   ))}
                 </ul>
@@ -240,49 +255,19 @@ export function Plan() {
             {/* El plan prescrito — R47. Separado de «Lo que acordaste» y
                 dicho con todas las letras: esto lo indicó el profesional y
                 no se marca ni se cambia desde aquí. */}
-            {(plan.objetivos || plan.recomendaciones.length > 0) && (
+            {plan.objetivos && (
               <Tarjeta titulo="Tu plan prescrito">
                 <p className="-mt-2 mb-3 text-xs text-muted">
                   Lo que te indicó {plan.profesional ?? 'tu nutricionista'} en la consulta del{' '}
                   {plan.fecha}.
                 </p>
 
-                {plan.objetivos && (
-                  <>
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                      Objetivos
-                    </h3>
-                    <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-ink">
-                      {plan.objetivos}
-                    </p>
-                  </>
-                )}
-
-                {plan.recomendaciones.length > 0 && (
-                  <>
-                    <h3
-                      className={`text-xs font-semibold uppercase tracking-wide text-muted ${
-                        plan.objetivos ? 'mt-4' : ''
-                      }`}
-                    >
-                      Recomendaciones
-                    </h3>
-                    <ul className="mt-2 space-y-2">
-                      {plan.recomendaciones.map((r) => (
-                        <li key={r} className="flex items-start gap-2 text-sm text-ink">
-                          {/* Un punto, no una casilla: estas no se marcan.
-                              Una casilla invitaría a tocarlas y no pasaría
-                              nada, que es la peor respuesta a un toque. */}
-                          <span
-                            aria-hidden="true"
-                            className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-pill bg-primary"
-                          />
-                          <span className="leading-relaxed">{r}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
+                  Objetivos
+                </h3>
+                <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-ink">
+                  {plan.objetivos}
+                </p>
               </Tarjeta>
             )}
 

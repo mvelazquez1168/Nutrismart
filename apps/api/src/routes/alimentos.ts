@@ -340,7 +340,8 @@ export async function registerAlimentosRoutes(app: FastifyInstance): Promise<voi
                 c.modo_diario, c.fondo, c.foto_url, c.nombre_preferido,
                 c.paleta_color, c.avatar_personaje, c.avatar_piel,
                 c.avatar_cabello_estilo, c.avatar_cabello_color,
-                c.avatar_ojos, c.avatar_expresion, c.avatar_lentes
+                c.avatar_ojos, c.avatar_expresion, c.avatar_lentes,
+                c.mostrar_panel_macros, c.mostrar_diario, c.mostrar_peso_inicio
            from paciente p
            left join configuracion_paciente c
                   on c.paciente_id = p.id and c.clinica_id = p.clinica_id
@@ -377,6 +378,22 @@ export async function registerAlimentosRoutes(app: FastifyInstance): Promise<voi
         // elegido nada todavía y un avatar por defecto seria inventarle
         // una cara.
         tieneAvatar: f['avatar_personaje'] !== null && f['avatar_personaje'] !== undefined,
+        /*
+         * Lo que el PROFESIONAL dejó encendido o apagado — R58.
+         *
+         * Van agrupados bajo `modulos` y no sueltos al lado de `fondo`
+         * para que se lea en la respuesta de quién es cada cosa: lo de
+         * arriba lo eligió el paciente, esto se lo pusieron.
+         *
+         * Sin fila de configuración los tres son `true`: es el mismo
+         * valor que el DEFAULT de la 065, así que un paciente que nunca
+         * tocó sus preferencias ve exactamente lo que veía antes.
+         */
+        modulos: {
+          panelMacros: f['mostrar_panel_macros'] !== false,
+          diario: f['mostrar_diario'] !== false,
+          pesoInicio: f['mostrar_peso_inicio'] !== false,
+        },
       })
     },
   )

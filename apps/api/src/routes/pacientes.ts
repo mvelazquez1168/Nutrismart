@@ -21,6 +21,8 @@ import {
   actualizarNotaProfesional,
   obtenerCalculadora,
   guardarCalculadora,
+  obtenerModulosApp,
+  actualizarModulosApp,
   darDeBaja,
   DocumentoDuplicadoError,
   ExpedienteEnCarreraError,
@@ -56,6 +58,18 @@ const LIMITE_NOTA = 10_000
  * un cliente roto use la tabla como almacen.
  */
 const LIMITE_CALCULADORA = 100_000
+
+/**
+ * Los módulos de la app del paciente que el profesional puede apagar (R58).
+ *
+ * Las claves son las de la respuesta JSON, no las de la tabla: el repositorio
+ * hace la traducción a `mostrar_*`. Así la pantalla no conoce nombres de
+ * columna y renombrar una no obliga a tocar el cliente.
+ */
+const CLAVES_MODULO = ['panelMacros', 'diario', 'pesoInicio'] as const
+type ClaveModulo = (typeof CLAVES_MODULO)[number]
+
+type CuerpoModulos = Partial<Record<ClaveModulo, unknown>>
 
 function noEncontrado() {
   return { error: 'paciente_no_encontrado', message: 'No se encontró el paciente' }
@@ -318,6 +332,67 @@ export async function registerPacientesRoutes(app: FastifyInstance): Promise<voi
       if (!guardado) return reply.code(404).send(noEncontrado())
 
       return guardado
+    },
+  )
+
+  /* ---------------------------------------------------------------- */
+  /* GET / PUT /api/pacientes/:id/app-paciente — módulos (R58)         */
+  /*                                                                   */
+  /* Qué ve el paciente en su app, decidido por el profesional. Aparte */
+  /* del PUT del paciente porque no es un dato del expediente: no      */
+  /* describe a la persona, configura su aplicación.                   */
+  /* ---------------------------------------------------------------- */
+  app.get<{ Params: ParamsId }>(
+    '/api/pacientes/:id/app-paciente',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const { tenantId, sub, roles } = request.auth
+      const { id } = request.params
+      if (!esUuid(id)) return reply.code(404).send(noEncontrado())
+
+      const alcance = await resolverAlcance(tenantId, sub, roles)
+      if (!alcance) return reply.code(403).send(sinProfesional())
+
+      const modulos = await obtenerModulosApp(tenantId, id, alcance.restringirA)
+      if (!modulos) return reply.code(404).send(noEncontrado())
+
+      return modulos
+    },
+  )
+
+  app.put<{ Params: ParamsId; Body: CuerpoModulos }>(
+    '/api/pacientes/:id/app-paciente',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const { tenantId, sub, roles } = request.auth
+      const { id } = request.params
+      if (!esUuid(id)) return reply.code(404).send(noEncontrado())
+
+      const alcance = await resolverAlcance(tenantId, sub, roles)
+      if (!alcance) return reply.code(403).send(sinProfesional())
+
+      const b = request.body ?? {}
+      const cambios: Partial<Record<ClaveModulo, boolean>> = {}
+      for (const clave of CLAVES_MODULO) {
+        const v = b[clave]
+        if (v === undefined) continue
+        if (typeof v !== 'boolean') {
+          return reply.code(400).send({
+            error: 'validacion',
+            message: 'Cada módulo se enciende o se apaga; no acepta otra cosa',
+            errores: [{ campo: clave, mensaje: 'Debe ser true o false' }],
+          })
+        }
+        cambios[clave] = v
+      }
+      if (Object.keys(cambios).length === 0) {
+        return reply.code(400).send({ error: 'validacion', message: 'No hay nada que cambiar' })
+      }
+
+      const modulos = await actualizarModulosApp(tenantId, id, alcance.restringirA, cambios)
+      if (!modulos) return reply.code(404).send(noEncontrado())
+
+      return modulos
     },
   )
 

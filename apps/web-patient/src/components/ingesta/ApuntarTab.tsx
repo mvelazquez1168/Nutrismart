@@ -58,7 +58,7 @@ function etiquetaFecha(iso: string, hoy: string | null): string {
   return `${DIAS[dt.getUTCDay()]} ${d} ${MESES[(m ?? 1) - 1]}`
 }
 
-export default function ApuntarTab() {
+export default function ApuntarTab({ panelMacros = true }: { panelMacros?: boolean }) {
   // `null` = el día de hoy según el servidor. No se calcula aquí: la
   // API resuelve «hoy» en la zona horaria de la clínica y es la misma
   // fecha con la que va a guardar.
@@ -146,6 +146,20 @@ export default function ApuntarTab() {
           </button>
         </div>
 
+        {/*
+          El panel de calorías y macros, que el profesional puede apagar
+          por paciente (R58).
+
+          Lo que NO se apaga es la fila de fechas de arriba: sin ella no
+          hay forma de ver lo apuntado otro día, y eso no es «calorías y
+          macros», es la navegación de la pantalla.
+
+          Para quien lo tenga apagado, las comidas se siguen apuntando y
+          sus calorías se siguen calculando y guardando: lo único que
+          cambia es que no se le enseña la cuenta.
+        */}
+        {panelMacros && (
+          <>
         <ul className="mt-3 space-y-2">
           {MACROS.map((m) => {
             const v = consumido(m.clave)
@@ -194,6 +208,8 @@ export default function ApuntarTab() {
               ? '1 comida sin calorías: no entra en el total.'
               : `${totales.sinEstimar} comidas sin calorías: no entran en el total.`}
           </p>
+        )}
+          </>
         )}
       </section>
 
