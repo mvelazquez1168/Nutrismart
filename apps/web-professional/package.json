@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "verificar:lab2": "node verificacion/verificar-lab2.mjs"
   },
   "dependencies": {
     "@nutrismart/design-system": "*",
