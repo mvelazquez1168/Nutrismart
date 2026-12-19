@@ -9,9 +9,11 @@
  * Las filas sin patrón ni ejemplo no viajan: una franja en blanco es «no
  * hay comida prescrita», no una comida vacía.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../api/client'
 import { TIPOS_COMIDA, guardarComidas, type ComidaPlan, type TipoComida } from '../api/planes'
+import { getConsumoUsualReciente } from '../api/registroDietetico'
+import { precargaDesdeConsumoUsual } from '../lib/precargaMenu'
 import { useCambiosSinGuardar } from '../contexts/CambiosSinGuardar'
 
 interface Fila {
@@ -20,6 +22,24 @@ interface Fila {
 }
 
 const VACIA: Fila = { patron: '', ejemploMenu: '' }
+
+/**
+ * «2026-12-01» → «1 de diciembre de 2026».
+ *
+ * Se parte la cadena y se construye la fecha con componentes locales en vez de
+ * pasarla a `new Date(iso)`: así interpretada es medianoche UTC, y en Costa
+ * Rica eso es el día anterior. La fecha de una consulta no puede retroceder un
+ * día al pintarse.
+ */
+function fechaLegible(iso: string): string {
+  const [a, m, d] = iso.split('-').map(Number)
+  if (!a || !m || !d) return iso
+  return new Date(a, m - 1, d).toLocaleDateString('es-CR', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
+}
 
 function estadoInicial(comidas: ComidaPlan[]): Record<string, Fila> {
   const estado: Record<string, Fila> = {}
@@ -32,11 +52,14 @@ function estadoInicial(comidas: ComidaPlan[]): Record<string, Fila> {
 
 export function PlanEditor({
   planId,
+  pacienteId,
   comidas,
   onGuardado,
   onCancelar,
 }: {
   planId: string
+  /** Para buscar el consumo usual del paciente y precargar el menú — DIET-2. */
+  pacienteId: string
   comidas: ComidaPlan[]
   onGuardado: () => void | Promise<void>
   onCancelar: () => void
@@ -45,8 +68,82 @@ export function PlanEditor({
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  /**
+   * Qué franjas se precargaron y de qué consulta — DIET-2.
+   *
+   * Solo para el distintivo en pantalla: lo precargado ya vive en `filas`
+   * como texto normal y se guarda por el camino de siempre. Una franja sale
+   * de este conjunto en cuanto se la toca, porque a partir de ahí el texto es
+   * del profesional y decir «viene del consumo usual» sería mentira.
+   */
+  const [precargadas, setPrecargadas] = useState<Set<string>>(() => new Set())
+  const [origenPrecarga, setOrigenPrecarga] = useState<{ fecha: string | null } | null>(null)
+
+  /**
+   * La precarga ocurre UNA vez por montaje del editor.
+   *
+   * Sin este cerrojo, vaciar a mano una franja precargada la volvería a
+   * rellenar en el siguiente render —el efecto vería el hueco otra vez— y el
+   * profesional no podría dejarla en blanco. «Vacío a propósito» y «vacío
+   * porque todavía no se ha precargado» se ven igual en el estado; lo único
+   * que los distingue es si ya pasamos por aquí.
+   */
+  const yaPrecargado = useRef(false)
+
+  useEffect(() => {
+    if (yaPrecargado.current) return
+    const ctrl = new AbortController()
+
+    getConsumoUsualReciente(pacienteId, ctrl.signal)
+      .then((r) => {
+        if (ctrl.signal.aborted || yaPrecargado.current) return
+        yaPrecargado.current = true
+        if (r.filas.length === 0) return
+
+        setFilas((prev) => {
+          // Lo que YA tiene contenido no se toca. Se mira `prev` y no las
+          // `comidas` de la prop: si la respuesta tarda y el profesional ya
+          // escribió algo, lo suyo manda.
+          const conContenido = new Set(
+            Object.entries(prev)
+              .filter(([, f]) => f.ejemploMenu.trim() !== '')
+              .map(([clave]) => clave),
+          )
+          const nuevo = precargaDesdeConsumoUsual(r.filas, conContenido)
+          const claves = Object.keys(nuevo)
+          if (claves.length === 0) return prev
+
+          setPrecargadas(new Set(claves))
+          setOrigenPrecarga({ fecha: r.fecha })
+
+          const siguiente = { ...prev }
+          for (const [clave, texto] of Object.entries(nuevo)) {
+            siguiente[clave] = { ...(siguiente[clave] ?? VACIA), ejemploMenu: texto }
+          }
+          return siguiente
+        })
+      })
+      .catch(() => {
+        // Que no haya consumo usual, o que falle la consulta, no rompe el
+        // editor: el plan se escribe a mano como siempre. No se enseña error
+        // porque el profesional no pidió esto.
+        yaPrecargado.current = true
+      })
+
+    return () => ctrl.abort()
+  }, [pacienteId])
+
   function actualizar(clave: string, campo: keyof Fila, valor: string) {
     setFilas((prev) => ({ ...prev, [clave]: { ...(prev[clave] ?? VACIA), [campo]: valor } }))
+    // Tocarla deja de ser «precargado»: el texto pasa a ser del profesional.
+    if (campo === 'ejemploMenu') {
+      setPrecargadas((prev) => {
+        if (!prev.has(clave)) return prev
+        const siguiente = new Set(prev)
+        siguiente.delete(clave)
+        return siguiente
+      })
+    }
   }
 
   const llenas = TIPOS_COMIDA.filter((t) => {
@@ -137,6 +234,24 @@ export function PlanEditor({
 
       {acciones}
 
+      {/* DIET-2. Se dice de dónde salió el texto y que es editable: un campo
+          que aparece lleno solo, sin explicación, se lee como un dato del
+          sistema y nadie se atreve a cambiarlo. */}
+      {precargadas.size > 0 && (
+        <p className="rounded-md border border-border bg-surface-2 p-3 text-xs text-ink">
+          <span className="font-semibold">
+            {precargadas.size === 1
+              ? 'Un ejemplo de menú se precargó'
+              : `${precargadas.size} ejemplos de menú se precargaron`}
+          </span>{' '}
+          con el consumo usual
+          {origenPrecarga?.fecha ? ` registrado el ${fechaLegible(origenPrecarga.fecha)}` : ''}. Es un
+          punto de
+          partida: edítalo o bórralo como cualquier otro campo. Solo se rellenaron los que estaban
+          vacíos.
+        </p>
+      )}
+
       <div className="overflow-x-auto rounded-lg border border-border bg-surface">
         <table className="min-w-full border-collapse text-sm">
           <thead>
@@ -193,6 +308,14 @@ export function PlanEditor({
                       aria-label={`Ejemplo de menú de ${tipo.etiqueta}`}
                       className="min-h-[3rem] w-full resize-y rounded-md border border-border bg-surface p-1.5 text-xs text-ink outline-none placeholder:text-muted focus:border-primary focus:ring-2 focus:ring-[color:var(--ring)]"
                     />
+                    {/* Por franja además del aviso de arriba: con seis filas,
+                        saber CUÁL viene del consumo usual exige mirarlo al
+                        lado del campo. Desaparece al editarla. */}
+                    {precargadas.has(tipo.clave) && (
+                      <span className="mt-1 block text-[0.65rem] text-primary">
+                        · del consumo usual
+                      </span>
+                    )}
                   </td>
                 </tr>
               )

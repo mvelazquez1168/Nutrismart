@@ -308,7 +308,21 @@ export async function registerDieteticoRoutes(app: FastifyInstance): Promise<voi
              hidratacion_litros = excluded.hidratacion_litros,
              kcal_estimadas = excluded.kcal_estimadas,
              proteina_g = excluded.proteina_g, cho_g = excluded.cho_g,
-             grasa_g = excluded.grasa_g, fibra_g = excluded.fibra_g,
+             grasa_g = excluded.grasa_g,
+             /*
+              * La fibra se CONSERVA si no viene — RESUMEN-1.
+              *
+              * El campo dejó de pintarse en «Resumen y macros», así que el
+              * formulario ya no manda fibraG. Con "= excluded.fibra_g" eso
+              * llegaría como null y el primer guardado después del cambio
+              * habría borrado la fibra de todos los pacientes que la tenían
+              * registrada. Ocultar un campo no puede destruir su dato.
+              *
+              * El precio es que ya no se puede vaciar la fibra por esta vía.
+              * Es el precio correcto: no hay ninguna pantalla desde la que
+              * pedirlo, y el dato viejo sigue siendo el único que hubo.
+              */
+             fibra_g = coalesce(excluded.fibra_g, evaluacion_dietetica.fibra_g),
              notas_dieteticas = excluded.notas_dieteticas,
              tiempos_por_dia = excluded.tiempos_por_dia,
              tiempos_realizados = excluded.tiempos_realizados,

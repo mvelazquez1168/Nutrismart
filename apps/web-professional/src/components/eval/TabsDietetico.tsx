@@ -48,7 +48,12 @@ const SUB = [
 
 type Sub = (typeof SUB)[number]['clave']
 
-const MACROS_VACIOS = { kcal: '', proteina: '', cho: '', grasa: '', fibra: '' }
+/*
+ * Sin `fibra` — RESUMEN-1. El campo se quito de la pantalla y por eso sale
+ * tambien del estado: dejarlo aqui con '' haria que `num('')` lo mandara como
+ * null y el guardado borraria el valor ya registrado.
+ */
+const MACROS_VACIOS = { kcal: '', proteina: '', cho: '', grasa: '' }
 
 export function TabsDietetico({
   pacienteId,
@@ -90,7 +95,6 @@ export function TabsDietetico({
             proteina: d.proteinaG?.toString() ?? '',
             cho: d.choG?.toString() ?? '',
             grasa: d.grasaG?.toString() ?? '',
-            fibra: d.fibraG?.toString() ?? '',
           })
           setNotas(d.notasDieteticas ?? '')
           /*
@@ -164,7 +168,14 @@ export function TabsDietetico({
         proteinaG: num(macros.proteina),
         choG: num(macros.cho),
         grasaG: num(macros.grasa),
-        fibraG: num(macros.fibra),
+        /*
+         * `fibraG` NO viaja — RESUMEN-1.
+         *
+         * No es un olvido: es el requisito. El campo ya no se pinta, asi que
+         * mandarlo como null borraria la fibra que el profesional registro
+         * antes de que se ocultara. Omitiendolo, el upsert de la API lo
+         * conserva (ver el `coalesce` de `routes/dietetico.ts`).
+         */
         notasDieteticas: notas || null,
 
         /*

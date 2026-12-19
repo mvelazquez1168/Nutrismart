@@ -556,6 +556,74 @@ export async function registerRegistroDieteticoRoutes(app: FastifyInstance): Pro
 
   const BASE = '/api/pacientes/:id/consultas/:consultaId/registro-dietetico/:tipo'
 
+  /* ================================================================ */
+  /* GET consumo usual mas reciente del paciente — DIET-2             */
+  /* ================================================================ */
+  /**
+   * Lo ultimo que el paciente conto que come, sin pedir una consulta.
+   *
+   * Existe para la precarga del ejemplo de menu del plan: el plan cuelga del
+   * PACIENTE y el registro dietetico cuelga de la CONSULTA, asi que sin esto
+   * el editor del plan no tendria como preguntar «¿que come este paciente?»
+   * mas que adivinando una consulta.
+   *
+   * Es de SOLO LECTURA y no toca el modelo: devuelve el texto tal cual esta
+   * guardado. El recorte de parentesis y el tope de longitud los hace el
+   * cliente —son decisiones de presentacion del editor— y asi el consumo
+   * usual sigue comportandose exactamente igual que antes.
+   *
+   * Se elige por numero de consulta descendente y no por fecha: dos consultas
+   * el mismo dia existen, y `numero_consulta` es el orden que el expediente
+   * considera verdadero.
+   *
+   * Sin registro, `filas: []` con 200. No es un error que el paciente no
+   * tenga consumo usual todavia; es el caso normal del primer plan.
+   */
+  app.get<{ Params: { id: string } }>(
+    '/api/pacientes/:id/consumo-usual-reciente',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const { tenantId, sub, roles } = request.auth
+      const { id } = request.params
+
+      const alcance = await resolverAlcance(tenantId, sub, roles)
+      if (!alcance) return reply.code(403).send(sinProfesional())
+
+      const { rows } = await pool.query(
+        `select rd.filas, con.id as consulta_id, con.numero_consulta,
+                to_char(con.fecha_consulta,'YYYY-MM-DD') as fecha
+           from registro_dietetico rd
+           join consulta con on con.id = rd.consulta_id
+          where rd.clinica_id = $1
+            and con.paciente_id = $2
+            and rd.tipo = 'consumo_usual'
+            and ($3::uuid is null or con.profesional_id = $3)
+          order by con.numero_consulta desc
+          limit 1`,
+        [tenantId, id, alcance.restringirA],
+      )
+
+      const r = rows[0]
+      if (!r) return reply.send({ consultaId: null, fecha: null, numeroConsulta: null, filas: [] })
+
+      const filas = ((r['filas'] ?? []) as Record<string, unknown>[])
+        .map((f) => ({
+          tiempoComida: String(f['tiempo_comida'] ?? ''),
+          alimentos: typeof f['alimentos_consumidos'] === 'string' ? f['alimentos_consumidos'] : '',
+        }))
+        // Una franja sin texto no precarga nada: viaja mas corto y el cliente
+        // no tiene que distinguir «vacio» de «ausente».
+        .filter((f) => f.tiempoComida !== '' && f.alimentos.trim() !== '')
+
+      return reply.send({
+        consultaId: r['consulta_id'],
+        fecha: r['fecha'],
+        numeroConsulta: Number(r['numero_consulta']),
+        filas,
+      })
+    },
+  )
+
   /* ---- GET ---- */
   app.get<{ Params: { id: string; consultaId: string; tipo: string } }>(
     BASE,
