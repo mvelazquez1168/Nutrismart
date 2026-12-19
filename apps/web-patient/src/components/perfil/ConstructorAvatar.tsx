@@ -182,7 +182,7 @@ export function ConstructorAvatar({
                 : 'border-border bg-surface text-ink'
             }`}
           >
-            Gafas
+            Lentes
           </button>
         </div>
       </Grupo>

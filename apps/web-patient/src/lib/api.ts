@@ -307,7 +307,15 @@ export interface DiaSemana {
   comidas: number
 }
 
-export type TipoMetrica = 'peso' | 'presion_arterial' | 'glucosa' | 'otro'
+export type TipoMetrica =
+  | 'peso'
+  | 'presion_arterial'
+  | 'glucosa'
+  /** Una SESION de ejercicio; su valor son los minutos que duro (R58). */
+  | 'ejercicio'
+  /** Calidad del sueño de la noche, del 1 al 10 (R58). */
+  | 'sueno'
+  | 'otro'
 
 export interface Metrica {
   id: string
@@ -358,6 +366,14 @@ export function guardarMetrica(datos: {
   sistolica?: number
   diastolica?: number
   nota?: string
+  /**
+   * El día medido, AAAA-MM-DD — R58.
+   *
+   * Solo lo usan las métricas que el servidor ancla al mediodía (hoy, la
+   * calidad del sueño). Para el resto se ignora: el instante es la hora real
+   * en que se apuntó.
+   */
+  fecha?: string
 }): Promise<Metrica> {
   return pedir('/api/paciente/metricas', {
     method: 'POST',

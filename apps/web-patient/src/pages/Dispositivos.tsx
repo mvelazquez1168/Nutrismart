@@ -24,7 +24,7 @@ const RESULTADO: Record<string, { texto: string; bien: boolean }> = {
   conectado: { texto: 'Listo. Ya estamos recibiendo tus datos.', bien: true },
   cancelado: { texto: 'No se completó la conexión. Puedes intentarlo otra vez.', bien: false },
   enlace_caducado: {
-    texto: 'El enlace caducó. Vuelve a pulsar Conectar para empezar de nuevo.',
+    texto: 'El enlace caducó. Vuelve a presionar Conectar para empezar de nuevo.',
     bien: false,
   },
   fallo: { texto: 'No pudimos completar la conexión. Inténtalo más tarde.', bien: false },

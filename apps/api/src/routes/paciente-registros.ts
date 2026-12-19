@@ -48,9 +48,12 @@ const UNIDAD: Record<TipoMetrica, string> = {
   // duro. Asi se pueden contar las sesiones y sumar los minutos; si el valor
   // fuera «minutos del dia» no se podria hacer ni lo uno ni lo otro.
   ejercicio: 'min',
-  // Escala de 1 a 10. La unidad se deja vacia a proposito: «7 puntos» no se
-  // dice, y «7 /10» lo pinta la pantalla.
-  sueno: '',
+  // La escala, como unidad. No puede quedar vacia: `registro_metrica` exige
+  // `char_length(unidad) between 1 and 20` desde la 024, asi que un '' hace
+  // fallar el INSERT. Y guardarla sirve: «8 /10» se lee solo, en la app del
+  // paciente y en la del profesional, sin que ninguna tenga que saber que
+  // 'sueno' se pinta distinto.
+  sueno: '/10',
   otro: '',
 }
 
@@ -562,8 +565,22 @@ export async function registerPacienteRegistrosRoutes(app: FastifyInstance): Pro
             .code(400)
             .send({ error: 'validacion', message: 'La fecha debe ser AAAA-MM-DD' })
         }
+        /*
+         * El `at time zone` del final NO sobra.
+         *
+         * `fecha + time '12:00'` da un `timestamp` SIN zona: las doce en
+         * punto, pero ¿de dónde? Al guardarlo en una columna `timestamptz`,
+         * Postgres lo interpreta en la zona del SERVIDOR, que en el
+         * contenedor es UTC. Resultado: se guardaba el mediodía UTC, que en
+         * Costa Rica son las 06:00 — y el ancla dejaba de ser el mediodía.
+         *
+         * Con `at time zone $2` se dice que esas doce son las de la clínica,
+         * y Postgres calcula el instante correcto. Lo cazó
+         * `verificar-metricas.ts`, que compara la hora resultante.
+         */
         const { rows: dia } = await pool.query<{ ancla: string }>(
-          `select (coalesce($1::date, (now() at time zone $2)::date) + time '12:00')::text as ancla`,
+          `select ((coalesce($1::date, (now() at time zone $2)::date) + time '12:00')
+                   at time zone $2)::text as ancla`,
           [fechaPedida, ZONA_CLINICA],
         )
         medidoEn = dia[0]!.ancla

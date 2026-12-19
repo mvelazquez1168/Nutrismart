@@ -880,7 +880,7 @@ export async function registerRegistroDieteticoRoutes(app: FastifyInstance): Pro
             ...respuesta(await leerRegistro(ctx.consultaId, ctx.tenantId, ctx.tipo)),
             sin_parentesis: true,
             message:
-              'No se analizó: en Consumo Usual solo se buscan en la lista de intercambios los alimentos escritos entre paréntesis ( ). Marca los alimentos y vuelve a pulsar.',
+              'No se analizó: en Consumo Usual solo se buscan en la lista de intercambios los alimentos escritos entre paréntesis ( ). Marca los alimentos y vuelve a presionar.',
           })
         }
         texto = recorte
@@ -1140,7 +1140,7 @@ export async function registerRegistroDieteticoRoutes(app: FastifyInstance): Pro
           ...respuesta(await leerRegistro(ctx.consultaId, ctx.tenantId, ctx.tipo)),
           sin_parentesis: true,
           message:
-            'No se analizó: en Consumo Usual solo se buscan en la lista de intercambios los alimentos escritos entre paréntesis ( ). Marca los alimentos y vuelve a pulsar.',
+            'No se analizó: en Consumo Usual solo se buscan en la lista de intercambios los alimentos escritos entre paréntesis ( ). Marca los alimentos y vuelve a presionar.',
         })
       }
       const prompt = construirPrompt(etiqueta, recorte)

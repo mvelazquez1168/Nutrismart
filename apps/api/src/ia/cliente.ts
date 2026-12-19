@@ -22,6 +22,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk'
 import { config } from '../config.js'
+import { INSTRUCCION_IDIOMA } from './idioma.js'
 import { pool } from '../db.js'
 
 /** Fallo controlado: la ruta lo traduce a 503 sin filtrar detalles. */
@@ -123,6 +124,8 @@ export async function llamarClaude(prompt: string, ctx: Contexto): Promise<Resul
     const respuesta = await cliente.messages.create(
       {
         model: modelo,
+        // La regla de idioma viaja aparte del prompt. Ver INSTRUCCION_IDIOMA.
+        system: INSTRUCCION_IDIOMA,
         // La especificacion daba 1024. Una interpretacion de 600 palabras
         // en espanol no cabe: se cortaria a media frase, en la seccion de
         // seguimiento prioritario, que es la que mas importa.
