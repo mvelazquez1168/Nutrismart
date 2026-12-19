@@ -43,6 +43,8 @@ export interface EntradaCatalogo {
   cantidadG: number | null
   subtipo: string | null
   porciones: PorcionDeGrupo[]
+  /** Como llama la gente a este alimento (migracion 066). */
+  sinonimos: string[]
 }
 
 /**
@@ -61,9 +63,11 @@ export async function leerCatalogo(clinicaId: string): Promise<EntradaCatalogo[]
     cantidad_g: string | null
     subtipo: string | null
     porciones_json: PorcionDeGrupo[]
+    sinonimos: string[]
     propio: boolean
   }>(
     `select id, alimento, cantidad_descripcion, cantidad_g, subtipo, porciones_json,
+            coalesce(sinonimos, '{}') as sinonimos,
             (clinica_id is not null) as propio
        from equivalencia_intercambio
       where activo = true and (clinica_id is null or clinica_id = $1)
@@ -82,6 +86,7 @@ export async function leerCatalogo(clinicaId: string): Promise<EntradaCatalogo[]
       cantidadG: f.cantidad_g === null ? null : Number(f.cantidad_g),
       subtipo: f.subtipo,
       porciones: f.porciones_json,
+      sinonimos: f.sinonimos ?? [],
     })
   }
 
@@ -192,14 +197,22 @@ Formato exacto de la respuesta:
   ]
 }`
 
-/** Una linea de catalogo: lo justo para elegir, sin los valores del grupo. */
+/**
+ * Una linea de catalogo: lo justo para elegir, sin los valores del grupo.
+ *
+ * Desde DIET-1 lleva tambien los sinonimos, cuando los hay. Es lo mismo que
+ * se le dio a la busqueda por SQL: si «yogurt descremado» es otro nombre de
+ * «yogurt sin azucar», el modelo tiene que poder verlo. Sin esto, los dos
+ * caminos conocerian cosas distintas del mismo catalogo.
+ */
 function linea(e: EntradaCatalogo): string {
   const grupos = e.porciones
     .map((p) => `${p.grupo_id} x${p.cantidad_decimal}`)
     .join(' + ')
   const gramos = e.cantidadG === null ? '' : ` (${e.cantidadG} g)`
   const subtipo = e.subtipo === null ? '' : ` [${e.subtipo}]`
-  return `[${e.indice}] ${e.alimento}${subtipo} — porcion: ${e.cantidadDescripcion}${gramos} — grupos: ${grupos}`
+  const alias = e.sinonimos.length === 0 ? '' : ` (tambien: ${e.sinonimos.join(', ')})`
+  return `[${e.indice}] ${e.alimento}${alias}${subtipo} — porcion: ${e.cantidadDescripcion}${gramos} — grupos: ${grupos}`
 }
 
 /**
