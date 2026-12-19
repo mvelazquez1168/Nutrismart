@@ -17,6 +17,7 @@ import {
   getSemanaDiario,
   guardarComida,
   guardarMetrica,
+  modulosDe,
   setModoDiario,
   type Diario,
   type DiaSemana,
@@ -28,20 +29,36 @@ import {
 import { entrar, initKeycloak } from '../lib/keycloak'
 import ApuntarTab from '../components/ingesta/ApuntarTab'
 import { PanelBienestar } from '../components/PanelBienestar'
-import { PanelCuerpo } from '../components/PanelCuerpo'
 import { NavBar } from '../components/NavBar'
+import { usePerfil } from '../hooks/usePerfil'
 
+/**
+ * Las pestañas de «Mis registros».
+ *
+ * «Cuerpo» desapareció en la R58 y «Peso y más» pasó a llamarse «Métricas»,
+ * porque el peso ya no se registra aquí: vive en la tarjeta «Tu peso» de
+ * Inicio, que es donde el paciente lo mira.
+ *
+ * «Qué comí» puede estar apagada por el profesional, así que la lista se
+ * filtra en cada render en vez de ser una constante.
+ */
 const PESTANAS = [
   { clave: 'bienestar', etiqueta: 'Cómo estoy' },
   { clave: 'diario', etiqueta: 'Qué comí' },
-  { clave: 'medidas', etiqueta: 'Peso y más' },
-  { clave: 'cuerpo', etiqueta: 'Cuerpo' },
+  { clave: 'medidas', etiqueta: 'Métricas' },
 ] as const
 
 type Pestana = (typeof PESTANAS)[number]['clave']
 
+/**
+ * Lo que se apunta desde «Métricas».
+ *
+ * El peso salió de aquí en la R58 —se apunta desde Inicio— pero el tipo
+ * `peso` sigue existiendo en la API y en la base: lo apuntado antes se
+ * conserva, el profesional lo sigue viendo y las alertas de peso siguen
+ * evaluándose. Lo que cambió es por dónde entra, no si entra.
+ */
 const METRICAS: { clave: TipoMetrica; etiqueta: string; unidad: string }[] = [
-  { clave: 'peso', etiqueta: 'Peso', unidad: 'kg' },
   { clave: 'presion_arterial', etiqueta: 'Presión', unidad: 'mmHg' },
   { clave: 'glucosa', etiqueta: 'Glucosa', unidad: 'mg/dL' },
 ]
@@ -81,7 +98,7 @@ function BarraSemana({ dias }: { dias: DiaSemana[] }) {
   )
 }
 
-function PanelDiario() {
+function PanelDiario({ panelMacros }: { panelMacros: boolean }) {
   const [fecha, setFecha] = useState(hoyLocal())
   const [diario, setDiario] = useState<Diario | null>(null)
   const [semana, setSemana] = useState<DiaSemana[]>([])
@@ -213,7 +230,7 @@ function PanelDiario() {
       </div>
 
       {modo === 'detallado' ? (
-        <ApuntarTab />
+        <ApuntarTab panelMacros={panelMacros} />
       ) : (
         <>
       <div className="flex items-center justify-between gap-2">
@@ -356,7 +373,7 @@ function PanelDiario() {
 /* ------------------------------------------------------------------ */
 
 function PanelMetricas() {
-  const [tipo, setTipo] = useState<TipoMetrica>('peso')
+  const [tipo, setTipo] = useState<TipoMetrica>('presion_arterial')
   const [lecturas, setLecturas] = useState<Metrica[]>([])
   const [valor, setValor] = useState('')
   const [sis, setSis] = useState('')
@@ -534,15 +551,6 @@ function PanelMetricas() {
           </ul>
         )}
 
-        {/* El peso de casa y el de la consulta no son el mismo dato: la
-            báscula de la clínica está calibrada y se usa siempre igual.
-            Decirlo evita que el paciente crea que se contradicen. */}
-        {tipo === 'peso' && lecturas.length > 0 && (
-          <p className="mt-3 text-xs text-muted">
-            Este es tu registro en casa. El peso de las consultas se mide aparte y es el que usa tu
-            nutricionista para el seguimiento.
-          </p>
-        )}
       </section>
     </div>
   )
@@ -555,6 +563,22 @@ export function Registros() {
   const [pestana, setPestana] = useState<Pestana>('bienestar')
   const [listo, setListo] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // Los interruptores del profesional (R58). `usePerfil` ya los trae y ya
+  // está montado en la barra de navegación: no hay petición extra.
+  const { perfil } = usePerfil()
+  const modulos = modulosDe(perfil)
+
+  const pestanas = PESTANAS.filter((p) => p.clave !== 'diario' || modulos.diario)
+
+  /*
+   * Si el diario se apaga mientras está abierto, la pestaña activa dejaría
+   * de existir y la pantalla se quedaría en blanco bajo una fila de botones.
+   * Se vuelve a «Cómo estoy», que existe siempre.
+   */
+  useEffect(() => {
+    if (pestana === 'diario' && !modulos.diario) setPestana('bienestar')
+  }, [pestana, modulos.diario])
 
   useEffect(() => {
     let vivo = true
@@ -590,12 +614,11 @@ export function Registros() {
       </header>
 
       <div className="-mt-4 px-4">
-        {/* Cuatro pestañas y no cuatro entradas más en la barra
-            inferior: son la misma acción («apuntar lo mío»). El
-            bienestar va primero porque es lo que se contesta a diario;
-            el resto se rellena cuando toca. */}
+        {/* Pestañas y no entradas más en la barra inferior: son la misma
+            acción («apuntar lo mío»). El bienestar va primero porque es lo
+            que se contesta a diario; el resto se rellena cuando toca. */}
         <div className="mb-4 flex overflow-hidden rounded-md border border-border bg-surface">
-          {PESTANAS.map((p) => (
+          {pestanas.map((p) => (
             <button
               key={p.clave}
               type="button"
@@ -617,9 +640,10 @@ export function Registros() {
         )}
 
         {listo && pestana === 'bienestar' && <PanelBienestar />}
-        {listo && pestana === 'diario' && <PanelDiario />}
+        {listo && pestana === 'diario' && modulos.diario && (
+          <PanelDiario panelMacros={modulos.panelMacros} />
+        )}
         {listo && pestana === 'medidas' && <PanelMetricas />}
-        {listo && pestana === 'cuerpo' && <PanelCuerpo />}
       </div>
 
       <NavBar />

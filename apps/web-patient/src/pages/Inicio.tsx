@@ -5,13 +5,15 @@
  * tarjetas es el de las preguntas que se hace el paciente: cuándo vuelvo,
  * cómo voy, qué me toca comer, qué acordé.
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ApiError,
   getDashboard,
   getTareas,
   getYo,
+  guardarMetrica,
+  modulosDe,
   urlApi,
   marcarTarea,
   type Dashboard,
@@ -157,6 +159,117 @@ function fechaLarga(iso: string): string {
   })
 }
 
+/**
+ * Apuntar el peso desde Inicio — R58.
+ *
+ * ## Por qué vive aquí y no en «Métricas»
+ *
+ * Porque el peso salió de esa pantalla. Si no estuviera esto, el paciente se
+ * quedaría sin ninguna forma de registrar su peso en casa, y la tarjeta
+ * seguiría enseñando para siempre la última medición de consulta.
+ *
+ * ## Qué guarda, exactamente
+ *
+ * Una métrica `peso` por el camino de siempre (`POST /api/paciente/metricas`),
+ * que es el registro EN CASA. **No** toca `medicion_antropometrica`, que es lo
+ * que el profesional mide en consulta con una báscula calibrada: son dos
+ * datos distintos y mezclarlos haría que un peso de casa se leyera como una
+ * medición clínica.
+ *
+ * Por eso se dice en pantalla de dónde sale cada cifra.
+ */
+function EditorPeso({ onGuardado }: { onGuardado: () => void | Promise<void> }) {
+  const [abierto, setAbierto] = useState(false)
+  const [valor, setValor] = useState('')
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function guardar() {
+    const n = Number(valor.replace(',', '.'))
+    if (!Number.isFinite(n) || n <= 0) {
+      setError('Escribe tu peso en kilos, por ejemplo 72.5')
+      return
+    }
+    setOcupado(true)
+    setError(null)
+    try {
+      await guardarMetrica({ tipo: 'peso', valor: n })
+      setValor('')
+      setAbierto(false)
+      await onGuardado()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'No se pudo guardar tu peso')
+    } finally {
+      setOcupado(false)
+    }
+  }
+
+  if (!abierto) {
+    return (
+      <button
+        type="button"
+        onClick={() => setAbierto(true)}
+        className="mt-3 text-sm font-medium text-primary hover:underline"
+      >
+        Apuntar mi peso de hoy
+      </button>
+    )
+  }
+
+  return (
+    <div className="mt-3 space-y-2">
+      <label htmlFor="peso-hoy" className="block text-xs text-muted">
+        Tu peso de hoy, en kilos
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="peso-hoy"
+          type="number"
+          inputMode="decimal"
+          step="0.1"
+          min="1"
+          autoFocus
+          value={valor}
+          onChange={(e) => setValor(e.target.value)}
+          placeholder="72.5"
+          className="w-28 rounded-md border border-border bg-surface px-3 py-2 text-sm text-ink outline-none placeholder:text-muted focus:border-primary"
+        />
+        <button
+          type="button"
+          onClick={() => void guardar()}
+          disabled={ocupado || valor.trim() === ''}
+          className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
+        >
+          {ocupado ? 'Guardando…' : 'Guardar'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setAbierto(false)
+            setValor('')
+            setError(null)
+          }}
+          disabled={ocupado}
+          className="rounded-md border border-border px-3 py-2 text-sm text-ink"
+        >
+          Cancelar
+        </button>
+      </div>
+      {/* La diferencia entre los dos pesos, dicha. Sin esto, el paciente ve
+          dos cifras que no coinciden y cree que una está mal. */}
+      <p className="text-xs text-muted">
+        Es tu registro en casa. El peso de las consultas se mide aparte y es el que usa tu
+        nutricionista para el seguimiento.
+      </p>
+      {error && (
+        <p role="alert" className="text-xs" style={{ color: 'var(--status-critical)' }}>
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function Inicio() {
   const navegar = useNavigate()
   const { perfil } = usePerfil()
@@ -164,6 +277,26 @@ export function Inicio() {
   const [datos, setDatos] = useState<Dashboard | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tareas, setTareas] = useState<Tarea[]>([])
+
+  /** Los interruptores del profesional (R58). `usePerfil` ya los trae. */
+  const modulos = modulosDe(perfil)
+
+  /**
+   * Relee el panel tras apuntar el peso.
+   *
+   * Se vuelve a pedir el dashboard entero y no se parchea el estado a mano:
+   * el peso que se acaba de guardar es un registro EN CASA, y que aparezca o
+   * no en `pesoActual` —que hoy sale de las mediciones de consulta— lo decide
+   * el servidor. Inventarlo aquí haría que la tarjeta enseñara algo que la
+   * API no dice.
+   */
+  const recargarPanel = useCallback(async () => {
+    try {
+      setDatos(await getDashboard())
+    } catch {
+      /* el panel sigue con lo que tenia; el peso ya quedo guardado */
+    }
+  }, [])
 
   useEffect(() => {
     let vivo = true
@@ -316,22 +449,31 @@ export function Inicio() {
           <BotellaAnimada />
         </Tarjeta>
 
-        <Tarjeta titulo="Tu peso" icono={<IconPeso />}>
-          {datos.pesoActual ? (
-            <>
-              <p className="text-3xl font-bold text-ink">
-                {datos.pesoActual.pesoKg}
-                <span className="ml-1 text-base font-normal text-muted">kg</span>
-              </p>
-              <p className="mb-3 text-xs text-muted">Medido el {datos.pesoActual.fecha}</p>
-              {datos.historialPeso.length > 1 && <LineaPeso datos={datos.historialPeso} />}
-            </>
-          ) : (
-            <p className="text-sm text-muted">
-              Todavía no hay ninguna medición. Se registra en consulta.
-            </p>
-          )}
-        </Tarjeta>
+        {/*
+          «Tu peso» — R58.
+
+          Dos cosas nuevas: el profesional puede apagarla por paciente, y el
+          paciente puede apuntar su peso desde aquí. Lo segundo no es un
+          adorno: al salir el peso de «Métricas», esta tarjeta es el único
+          sitio de la app donde se registra.
+        */}
+        {modulos.pesoInicio && (
+          <Tarjeta titulo="Tu peso" icono={<IconPeso />}>
+            {datos.pesoActual ? (
+              <>
+                <p className="text-3xl font-bold text-ink">
+                  {datos.pesoActual.pesoKg}
+                  <span className="ml-1 text-base font-normal text-muted">kg</span>
+                </p>
+                <p className="mb-3 text-xs text-muted">Medido el {datos.pesoActual.fecha}</p>
+                {datos.historialPeso.length > 1 && <LineaPeso datos={datos.historialPeso} />}
+              </>
+            ) : (
+              <p className="text-sm text-muted">Todavía no hay ninguna medición.</p>
+            )}
+            <EditorPeso onGuardado={recargarPanel} />
+          </Tarjeta>
+        )}
 
         {datos.plan && (
           <Tarjeta titulo="Tu plan" icono={<IconPlan />}>

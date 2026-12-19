@@ -723,6 +723,46 @@ export interface Perfil {
    * de «todavía no ha elegido», que es cuando se enseñan las iniciales.
    */
   tieneAvatar: boolean
+  /**
+   * Lo que el profesional dejó encendido o apagado — R58.
+   *
+   * A diferencia del resto de este objeto, el paciente NO lo elige ni lo
+   * puede cambiar: llega para que la app sepa qué pintar. Se lee desde
+   * `usePerfil()`, que ya es lo único presente en todas las pantallas.
+   *
+   * Opcional porque una app servida contra una API anterior a la R58 no lo
+   * trae, y en ese caso `modulosDe()` lo resuelve como todo encendido: el
+   * comportamiento de siempre.
+   */
+  modulos?: ModulosApp
+}
+
+export interface ModulosApp {
+  /** El panel de calorías y macros de «Qué comí». */
+  panelMacros: boolean
+  /** La pestaña «Qué comí» entera. */
+  diario: boolean
+  /** La tarjeta «Tu peso» de Inicio, con su editor. */
+  pesoInicio: boolean
+}
+
+/** Todo encendido: lo que ve un paciente cuyo profesional no tocó nada. */
+export const MODULOS_ENCENDIDOS: ModulosApp = {
+  panelMacros: true,
+  diario: true,
+  pesoInicio: true,
+}
+
+/**
+ * Los módulos de un perfil que puede no haber cargado todavía.
+ *
+ * Mientras `usePerfil()` devuelve null, la app pinta como si todo estuviera
+ * encendido y lo corrige al llegar la respuesta. Al revés —ocultar y luego
+ * mostrar— haría parpadear una pestaña que sí existe, que se ve peor que el
+ * caso contrario y es el más frecuente de los dos.
+ */
+export function modulosDe(perfil: { modulos?: ModulosApp } | null): ModulosApp {
+  return perfil?.modulos ?? MODULOS_ENCENDIDOS
 }
 
 export function getPerfil(): Promise<Perfil> {
@@ -829,6 +869,16 @@ export function guardarBienestar(datos: {
   })
 }
 
+/**
+ * Las medidas de cinta — RPM-01.
+ *
+ * La pantalla que las pedia («Cuerpo») desaparecio en la R58, pero esto NO se
+ * borra: `registro_medida_corporal` conserva lo que los pacientes ya
+ * apuntaron, el profesional lo sigue viendo en el panel de monitoreo
+ * (`routes/rpm.ts`) y los tres endpoints siguen en pie. Quitar el cliente
+ * dejaria esos datos sin forma de leerse desde la app el dia que se vuelva a
+ * necesitar.
+ */
 export const MEDIDAS_CUERPO = [
   { clave: 'cinturaCm', etiqueta: 'Cintura' },
   { clave: 'caderaCm', etiqueta: 'Cadera' },

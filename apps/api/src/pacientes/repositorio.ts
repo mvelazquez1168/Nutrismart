@@ -511,6 +511,108 @@ export async function actualizarNotaProfesional(
   return rows[0] ?? null
 }
 
+/* ------------------------------------------------------------------ */
+/* Módulos de la app del paciente (R58)                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Los tres interruptores que el profesional enciende o apaga por paciente.
+ *
+ * Viven en `configuracion_paciente` (migración 068), la misma fila donde ya
+ * estaba `modo_diario`. Ver el encabezado de esa migración para el porqué.
+ */
+export interface ModulosApp {
+  panelMacros: boolean
+  diario: boolean
+  pesoInicio: boolean
+}
+
+/** Lo que ve un paciente sin fila de configuración: todo encendido. */
+const MODULOS_POR_DEFECTO: ModulosApp = { panelMacros: true, diario: true, pesoInicio: true }
+
+/**
+ * Lee los interruptores, acotando por clínica y por alcance.
+ *
+ * `null` = el paciente no existe o queda fuera del alcance de quien pregunta,
+ * que es lo mismo que se contesta en el resto del módulo. Un paciente que
+ * existe pero no tiene fila de configuración devuelve los valores de fábrica,
+ * no `null`: la ausencia de preferencias no es la ausencia del paciente.
+ */
+export async function obtenerModulosApp(
+  tenantId: string,
+  pacienteId: string,
+  restringirA: string | null,
+): Promise<ModulosApp | null> {
+  const { rows } = await pool.query(
+    `select c.mostrar_panel_macros, c.mostrar_diario, c.mostrar_peso_inicio
+       from paciente p
+       left join configuracion_paciente c
+              on c.paciente_id = p.id and c.clinica_id = p.clinica_id
+      where p.id = $1 and p.clinica_id = $2
+        and ($3::uuid is null or p.nutricionista_id = $3)`,
+    [pacienteId, tenantId, restringirA],
+  )
+  const f = rows[0]
+  if (!f) return null
+  return {
+    panelMacros: f['mostrar_panel_macros'] !== false,
+    diario: f['mostrar_diario'] !== false,
+    pesoInicio: f['mostrar_peso_inicio'] !== false,
+  }
+}
+
+/**
+ * Enciende o apaga los interruptores que vengan.
+ *
+ * Parcial a propósito, igual que el PATCH de preferencias del paciente: la
+ * pantalla manda solo el interruptor que se tocó, y `coalesce` deja los otros
+ * dos como estaban. Mandarlos los tres obligaría a la interfaz a conocer el
+ * estado completo para cambiar uno, y dos pestañas abiertas se pisarían.
+ *
+ * El INSERT se apoya en los DEFAULT de la tabla para las columnas del
+ * paciente (`modo_diario`, `fondo`, avatar…): esta ruta no las nombra, así
+ * que crear la fila aquí no inventa ninguna preferencia suya.
+ */
+export async function actualizarModulosApp(
+  tenantId: string,
+  pacienteId: string,
+  restringirA: string | null,
+  cambios: Partial<ModulosApp>,
+): Promise<ModulosApp | null> {
+  // El alcance se comprueba ANTES de escribir: el upsert va contra
+  // `configuracion_paciente`, que no tiene `nutricionista_id`, así que la
+  // acotación no puede ir en su WHERE.
+  const actual = await obtenerModulosApp(tenantId, pacienteId, restringirA)
+  if (!actual) return null
+
+  const { rows } = await pool.query(
+    `insert into configuracion_paciente
+       (paciente_id, clinica_id, mostrar_panel_macros, mostrar_diario, mostrar_peso_inicio)
+     values ($1, $2, coalesce($3, true), coalesce($4, true), coalesce($5, true))
+     on conflict (paciente_id, clinica_id)
+     do update set
+       mostrar_panel_macros = coalesce($3, configuracion_paciente.mostrar_panel_macros),
+       mostrar_diario       = coalesce($4, configuracion_paciente.mostrar_diario),
+       mostrar_peso_inicio  = coalesce($5, configuracion_paciente.mostrar_peso_inicio),
+       updated_at           = now()
+     returning mostrar_panel_macros, mostrar_diario, mostrar_peso_inicio`,
+    [
+      pacienteId,
+      tenantId,
+      cambios.panelMacros ?? null,
+      cambios.diario ?? null,
+      cambios.pesoInicio ?? null,
+    ],
+  )
+  const f = rows[0]
+  if (!f) return MODULOS_POR_DEFECTO
+  return {
+    panelMacros: f['mostrar_panel_macros'] !== false,
+    diario: f['mostrar_diario'] !== false,
+    pesoInicio: f['mostrar_peso_inicio'] !== false,
+  }
+}
+
 export async function darDeBaja(
   tenantId: string,
   pacienteId: string,

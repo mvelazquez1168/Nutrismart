@@ -39,6 +39,7 @@ import { InvitarPaciente } from '../components/InvitarPaciente'
 import { RegistrosPaciente } from '../components/RegistrosPaciente'
 import { ExportarPDFModal } from '../components/ExportarPDFModal'
 import { NotaProfesional } from '../components/NotaProfesional'
+import { AppDelPacienteCard } from '../components/AppDelPacienteCard'
 import { ListaConsultas } from '../components/eval/ListaConsultas'
 
 type Pestana =
@@ -517,6 +518,12 @@ export function PacienteFicha() {
           mirando. `key` para que cambiar de paciente la remonte con la
           suya (ver el componente). */}
       <NotaProfesional key={p.id} pacienteId={p.id} notaInicial={p.notaProfesional} />
+
+      {/* Al pie y fuera de las pestañas, por el mismo motivo que la nota:
+          configura al PACIENTE, no a una sección del expediente. `key` para
+          que al cambiar de paciente se remonte con los suyos y no enseñe un
+          instante los interruptores del anterior. */}
+      <AppDelPacienteCard key={`app-${p.id}`} pacienteId={p.id} />
 
       <ExportarPDFModal
         abierto={exportando}
