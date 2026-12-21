@@ -88,6 +88,57 @@ const EXPRESIONES = ['Sonrisa', 'Neutral', 'Amplia'] as const
 /** Color de seis dígitos. Mismo patrón que el CHECK de la 059. */
 const RE_HEX = /^#[0-9a-fA-F]{6}$/
 
+/* ------------------------------------------------------------------ */
+/* Avatar Open Peeps — R58                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Las piezas que acepta el estilo, repetidas aqui a proposito.
+ *
+ * El cliente tiene su propia copia en `components/avatar/peeps.ts`. No es
+ * duplicacion ociosa: la lista del cliente existe para PINTAR el editor
+ * —cada entrada lleva su etiqueta en español— y esta para RECHAZAR lo que no
+ * vale. Un servidor que confia en que el cliente ya valido no esta validando.
+ *
+ * Si DiceBear agrega piezas, las dos listas crecen. `verificar:avatar`
+ * compara ambas contra el esquema real del estilo y falla si se separan, que
+ * es lo unico que hace sostenible tener dos.
+ */
+const PEEPS_CABEZAS = [
+  'afro','bangs','bangs2','bantuKnots','bear','bun','bun2','buns','cornrows','cornrows2',
+  'dreads1','dreads2','flatTop','flatTopLong','grayBun','grayMedium','grayShort','hatBeanie',
+  'hatHip','hijab','long','longAfro','longBangs','longCurly','medium1','medium2','medium3',
+  'mediumBangs','mediumBangs2','mediumBangs3','mediumStraight','mohawk','mohawk2','noHair1',
+  'noHair2','noHair3','pomp','shaved1','shaved2','shaved3','short1','short2','short3','short4',
+  'short5','turban','twists','twists2',
+] as const
+
+const PEEPS_CARAS = [
+  'angryWithFang','awe','blank','calm','cheeky','concerned','concernedFear','contempt','cute',
+  'cyclops','driven','eatingHappy','explaining','eyesClosed','fear','hectic','lovingGrin1',
+  'lovingGrin2','monster','old','rage','serious','smile','smileBig','smileLOL','smileTeethGap',
+  'solemn','suspicious','tired','veryAngry',
+] as const
+
+const PEEPS_BARBAS = [
+  'chin','full','full2','full3','full4','goatee1','goatee2','moustache1','moustache2',
+  'moustache3','moustache4','moustache5','moustache6','moustache7','moustache8','moustache9',
+] as const
+
+const PEEPS_ACCESORIOS = [
+  'eyepatch','glasses','glasses2','glasses3','glasses4','glasses5','sunglasses','sunglasses2',
+] as const
+
+const PEEPS_MASCARILLAS = ['medicalMask', 'respirator'] as const
+const PEEPS_PIELES = ['ffdbb4', 'edb98a', 'd08b5b', 'ae5d29', '694d3d'] as const
+const PEEPS_COLORES_CABELLO = [
+  '2c1b18','e8e1e1','ecdcbf','d6b370','f59797','b58143','a55728','724133','4a312c','c93305',
+] as const
+const PEEPS_COLORES_ROPA = [
+  'e78276','ffcf77','fdea6b','78e185','9ddadb','8fa7df','e279c7',
+] as const
+
+
 interface Pac {
   id: string
   clinica_id: string
@@ -341,6 +392,7 @@ export async function registerAlimentosRoutes(app: FastifyInstance): Promise<voi
                 c.paleta_color, c.avatar_personaje, c.avatar_piel,
                 c.avatar_cabello_estilo, c.avatar_cabello_color,
                 c.avatar_ojos, c.avatar_expresion, c.avatar_lentes,
+                c.avatar_peeps,
                 c.mostrar_panel_macros, c.mostrar_diario, c.mostrar_peso_inicio
            from paciente p
            left join configuracion_paciente c
@@ -378,6 +430,24 @@ export async function registerAlimentosRoutes(app: FastifyInstance): Promise<voi
         // elegido nada todavía y un avatar por defecto seria inventarle
         // una cara.
         tieneAvatar: f['avatar_personaje'] !== null && f['avatar_personaje'] !== undefined,
+        /*
+         * El avatar Open Peeps — R58.
+         *
+         * `null` significa «este paciente todavia no lo ha personalizado», y
+         * entonces la aplicacion le dibuja el determinista de su
+         * identificador. NO se devuelve uno por defecto desde aqui: el
+         * servidor no tiene por que saber como se ve un avatar, y el
+         * identificador que lo siembra ya viaja en `pacienteId`.
+         */
+        avatarPeeps: f['avatar_peeps'] ?? null,
+        /*
+         * El identificador, para sembrar ese avatar por defecto.
+         *
+         * Es el mismo uuid que el paciente ya tiene en su sesion; no revela
+         * nada que no supiera. Sin el, quien no ha personalizado nada caeria
+         * a sus iniciales y el punto 4 del encargo no se cumpliria.
+         */
+        pacienteId: pac.id,
         /*
          * Lo que el PROFESIONAL dejó encendido o apagado — R58.
          *
@@ -442,6 +512,93 @@ export async function registerAlimentosRoutes(app: FastifyInstance): Promise<voi
 
       const r = rows[0]!
       return reply.send({ modoDiario: r['modo_diario'], fondo: r['fondo'] })
+    },
+  )
+
+  /**
+   * El avatar Open Peeps — R58.
+   *
+   * Aparte del PATCH del avatar anterior y no sustituyendolo: aquel sigue
+   * escribiendo las columnas `avatar_*` de la 059, que no se tocan. Este
+   * escribe `avatar_peeps` (071). Que convivan es lo que permite volver
+   * atras sin haber perdido nada.
+   *
+   * Se valida TODO contra las listas del estilo. Un valor que no este llega
+   * como 400 con su mensaje; sin esta comprobacion acabaria en un atributo
+   * de un SVG que se pinta en el navegador de otra persona.
+   */
+  app.patch<{ Body: Record<string, unknown> }>(
+    '/api/paciente/perfil/avatar-peeps',
+    { preHandler: requireAuthPaciente },
+    async (request, reply) => {
+      const pac = await resolverPaciente(request.authPac.sub)
+      if (!pac) {
+        const r = await sinExpediente(request.authPac.sub)
+        return reply.code(r.codigo).send(r.cuerpo)
+      }
+
+      const b = request.body ?? {}
+      const malo = (mensaje: string) =>
+        reply.code(400).send({ error: 'validacion', message: mensaje })
+
+      const uno = (valor: unknown, lista: readonly string[]): string | null =>
+        typeof valor === 'string' && lista.includes(valor) ? valor : null
+
+      const cabeza = uno(b['cabeza'], PEEPS_CABEZAS)
+      if (!cabeza) return malo('Ese peinado no existe')
+      const cara = uno(b['cara'], PEEPS_CARAS)
+      if (!cara) return malo('Esa expresion no existe')
+      const piel = uno(b['piel'], PEEPS_PIELES)
+      if (!piel) return malo('Ese tono de piel no vale')
+      const colorCabello = uno(b['colorCabello'], PEEPS_COLORES_CABELLO)
+      if (!colorCabello) return malo('Ese color de cabello no vale')
+      const colorRopa = uno(b['colorRopa'], PEEPS_COLORES_ROPA)
+      if (!colorRopa) return malo('Ese color de ropa no vale')
+
+      /*
+       * Las tres opcionales: `null` es una respuesta valida —«sin barba»— y
+       * cualquier otra cosa que no este en su lista se rechaza. No se
+       * descarta en silencio: si el cliente manda una barba que no existe,
+       * guardarlo como «sin barba» le devolveria un avatar que no pidio.
+       */
+      const opcional = (
+        clave: string,
+        lista: readonly string[],
+      ): { ok: true; valor: string | null } | { ok: false } => {
+        const v = b[clave]
+        if (v === null || v === undefined) return { ok: true, valor: null }
+        const r = uno(v, lista)
+        return r ? { ok: true, valor: r } : { ok: false }
+      }
+
+      const barba = opcional('barba', PEEPS_BARBAS)
+      if (!barba.ok) return malo('Esa barba no existe')
+      const accesorio = opcional('accesorio', PEEPS_ACCESORIOS)
+      if (!accesorio.ok) return malo('Ese accesorio no existe')
+      const mascarilla = opcional('mascarilla', PEEPS_MASCARILLAS)
+      if (!mascarilla.ok) return malo('Esa mascarilla no existe')
+
+      const config = {
+        cabeza,
+        cara,
+        piel,
+        colorCabello,
+        colorRopa,
+        barba: barba.valor,
+        accesorio: accesorio.valor,
+        mascarilla: mascarilla.valor,
+      }
+
+      const { rows } = await pool.query(
+        `insert into configuracion_paciente (paciente_id, clinica_id, avatar_peeps)
+         values ($1, $2, $3::jsonb)
+         on conflict (paciente_id, clinica_id)
+         do update set avatar_peeps = excluded.avatar_peeps, updated_at = now()
+         returning avatar_peeps`,
+        [pac.id, pac.clinica_id, JSON.stringify(config)],
+      )
+
+      return reply.send(rows[0]!['avatar_peeps'])
     },
   )
 

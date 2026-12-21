@@ -23,7 +23,7 @@ import {
 import { entrar, initKeycloak, salir } from '../lib/keycloak'
 import { aplicarMarca } from '../lib/marca'
 import { NavBar } from '../components/NavBar'
-import { Avatar } from '../components/Avatar'
+import { AvatarPeeps } from '../components/avatar/AvatarPeeps'
 import { usePerfil } from '../hooks/usePerfil'
 import { BotellaAnimada } from '../gamification/agua/BotellaAnimada'
 
@@ -392,10 +392,11 @@ export function Inicio() {
             aria-label="Mi perfil"
             className="shrink-0"
           >
-            <Avatar
+            <AvatarPeeps
               nombre={perfil?.nombre ?? yo.nombre}
               fotoUrl={perfil?.fotoUrl}
-              avatar={perfil?.tieneAvatar ? perfil.avatar : null}
+              avatar={perfil?.avatarPeeps ?? null}
+              semilla={perfil?.pacienteId ?? null}
               size="md"
             />
           </button>
