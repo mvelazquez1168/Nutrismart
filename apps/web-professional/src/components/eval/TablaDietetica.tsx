@@ -540,9 +540,6 @@ export function TablaDietetica({
                             backgroundColor:
                               'color-mix(in srgb, var(--status-alert) 12%, transparent)',
                           }}
-                          title={`No encontrado en la lista de intercambios: ${noEncontrados.join(
-                            ', ',
-                          )}. Ajusta los valores manualmente.`}
                         >
                           <span aria-hidden="true">⚠</span>
                           {noEncontrados.length === 1
@@ -561,6 +558,27 @@ export function TablaDietetica({
                         </button>
                       )}
                     </div>
+
+                    {/*
+                      Qué alimentos faltaron, a la vista y no en un tooltip.
+                      Estaba en el `title` del ⚠ de arriba: para saber qué
+                      corregir había que pasar el ratón por encima y
+                      recordarlo, y en una tableta no hay hover que valga.
+                      El badge dice cuántos; esto, cuáles.
+
+                      Sale de la MISMA `noEncontrados` que cuenta el badge,
+                      no de una copia filtrada: es lo que hace imposible que
+                      el número y la lista discrepen.
+                    */}
+                    {noEncontrados.length > 0 && (
+                      <p
+                        className="mt-1 break-words text-xs"
+                        style={{ color: 'var(--status-alert)' }}
+                      >
+                        No encontrado en la lista de intercambios:{' '}
+                        {noEncontrados.join(', ')}. Ajusta los valores manualmente.
+                      </p>
+                    )}
 
                     {/* El fallo, junto al botón que lo provocó. Al pie de la
                         página no se ve: la tabla tiene seis filas (R46). */}
