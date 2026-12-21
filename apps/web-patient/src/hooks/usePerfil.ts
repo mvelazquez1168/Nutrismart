@@ -10,10 +10,12 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   getPerfil,
   guardarAvatar,
+  guardarAvatarPeeps,
   guardarFondo,
   guardarPaleta,
   guardarPerfil,
   type AvatarPaciente,
+  type AvatarPeeps,
   type Perfil,
 } from '../lib/api'
 import { initKeycloak } from '../lib/keycloak'
@@ -167,10 +169,24 @@ export function usePerfil() {
     if (cache) publicar({ ...cache, avatar: r, tieneAvatar: true })
   }, [])
 
+  /**
+   * Guarda el avatar Open Peeps y lo publica a toda la aplicacion — R58.
+   *
+   * No se pinta antes de preguntar, al reves que el fondo y la paleta: el
+   * editor ya enseña la vista previa en vivo, asi que lo unico que falta
+   * saber es si el servidor lo acepto. Adelantarlo dejaria la cara cambiada
+   * en la cabecera aunque el guardado hubiera fallado.
+   */
+  const cambiarAvatarPeeps = useCallback(async (avatar: AvatarPeeps) => {
+    const guardado = await guardarAvatarPeeps(avatar)
+    if (cache) publicar({ ...cache, avatarPeeps: guardado })
+  }, [])
+
   return {
     perfil,
     error,
     reintentar,
+    cambiarAvatarPeeps,
     cambiarFondo,
     cambiarPerfil,
     cambiarPaleta,

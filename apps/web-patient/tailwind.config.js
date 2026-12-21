@@ -8,5 +8,16 @@
  */
 module.exports = {
   presets: [require('@nutrismart/design-system/tailwind.preset')],
-  content: ['./index.html', './src/**/*.{ts,tsx}'],
+  /*
+   * `verificacion/` entra tambien. Esas paginas montan los componentes
+   * REALES, y sin escanearlas Tailwind no genera las clases que usan solo
+   * ellas: un `hidden` que no existe deja a la vista un SVG de trece mil
+   * caracteres y el arnes mide un desborde que la aplicacion no tiene. Es
+   * lo que paso al escribir `verificar:avatar`.
+   *
+   * No engorda el CSS que se publica: la entrada de produccion es
+   * `index.html` + `src/`, y Tailwind solo emite lo que alguna de las dos
+   * referencia. Lo exclusivo del arnes se queda en el CSS del arnes.
+   */
+  content: ['./index.html', './src/**/*.{ts,tsx}', './verificacion/**/*.{ts,tsx,html}'],
 }

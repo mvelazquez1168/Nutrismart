@@ -6202,3 +6202,126 @@ La pantalla dice «En breve deberías recibir un mensaje» tanto si el envío sa
 4. Botón **«Test connection»** de esa misma pantalla: manda un correo de prueba y es la forma más rápida de saber si el puerto 465 sale de la red del servidor.
 
 Si 465 estuviera bloqueado, Resend también escucha en 587 (`starttls = true`, `ssl = false`) y en 2465 / 2587.
+
+# R58 — El avatar del paciente pasa a Open Peeps
+
+## Qué se cambió, y qué NO
+
+El avatar de la app del paciente deja de ser el muñeco propio de la R53 y pasa al estilo **Open Peeps** de Pablo Stanley, con un editor al estilo del de Memoji.
+
+Lo que **sigue exactamente igual**: las siete columnas `avatar_*` de la migración 059 (`avatar_personaje`, `avatar_piel`, `avatar_cabello_estilo`, `avatar_cabello_color`, `avatar_ojos`, `avatar_expresion`, `avatar_lentes`), el endpoint `PATCH /api/paciente/perfil/avatar` y la función `guardarAvatar()` del cliente. Lo que cada paciente eligió con el avatar anterior sigue en la base y sigue siendo alcanzable. Lo que desapareció es solo la **interfaz**: `components/Avatar.tsx`, `perfil/CaraSVG.tsx`, `perfil/avatar.ts` y `perfil/ConstructorAvatar.tsx`.
+
+No se migraron los valores viejos a los nuevos a propósito. «Moño» de la 059 y `bun` de Open Peeps no son el mismo dibujo, y convertir uno en otro sería decidir por el paciente qué cara tiene.
+
+## La librería es local — ninguna petición externa
+
+`@dicebear/core` y `@dicebear/open-peeps`, los dos instalados como dependencia. **No se llama a `api.dicebear.com` ni a ningún otro servicio**: el SVG se genera entero en el navegador del paciente.
+
+Se importa el estilo **suelto** y no `@dicebear/collection`. La colección reexporta los treinta y tantos estilos de DiceBear y el empaquetador no puede podarlos a través de un `import()` dinámico — se trae el espacio de nombres entero. Medido: pedir la colección costaba **1 956 KB**; el estilo suelto, **254 KB**.
+
+**Licencia.** El arte es de Pablo Stanley bajo **CC0 1.0** (dominio público) y el código del paquete, MIT © Florian Körner. Está declarado en el propio paquete:
+
+```
+meta = { title: 'Open Peeps', creator: 'Pablo Stanley',
+         source: 'https://www.openpeeps.com/',
+         license: { name: 'CC0 1.0', url: 'https://creativecommons.org/publicdomain/zero/1.0/' } }
+```
+
+## El peso añadido, medido
+
+Contra `main` en `da7b5e6`, construyendo las dos ramas con el mismo `vite build`:
+
+|                              | bruto | gzip |
+|------------------------------|------:|-----:|
+| `main` — paquete inicial     | 626.6 KB | 159.2 KB |
+| R58 — paquete inicial        | 620.0 KB | 159.4 KB |
+| R58 — a demanda (diferido)   | 269.0 KB | 105.2 KB |
+
+**El arranque de la aplicación no engorda**: +0.2 KB comprimido. Baja 6.6 KB en bruto porque se fue la geometría del avatar anterior. Los 105 KB comprimidos entran **cuando hay un avatar que dibujar**, no antes; y de esos, 7.8 KB son el editor, que solo entra al tocar «Personalizar avatar». Mientras la librería carga se ven las iniciales, que es lo que la aplicación enseñaba antes de que existieran los avatares.
+
+## Quien no ha personalizado nada recibe una cara
+
+`avatar_peeps` admite `NULL`, y `NULL` quiere decir «todavía no lo ha personalizado». Esa distinción hace falta porque las columnas de la 059 son `NOT NULL` con valor por defecto: cualquiera que hubiera tocado su fondo o su paleta «tenía avatar» aunque nunca eligiera una cara.
+
+Con `NULL`, la aplicación dibuja un avatar **determinista sacado del identificador del paciente** (`avatarDeSemilla`, FNV-1a + xorshift). El mismo paciente ve siempre la misma cara, entre recargas y entre dispositivos, sin haber guardado nada. En cuanto toca «Guardar», la columna deja de ser `NULL` para siempre.
+
+## El editor
+
+Vista previa pegada arriba que no se va con el desplazamiento, fila de categorías que se desplaza en horizontal, y rejilla de piezas donde **cada opción se dibuja con la cara del paciente** — ver «Afro» sobre su propio tono de piel es lo que permite elegir sin probar una por una. Las 48 miniaturas se pintan por tandas con `requestAnimationFrame` para que la pantalla no se trabe.
+
+Ocho categorías, con todas las piezas que el estilo permite: Cabello (48), Expresión (30), Piel (5), Color de cabello (10), Barba (16), **Lentes** (8), Mascarilla (2), Color de ropa (7). Las opcionales traen «Ninguno» como primera opción de la rejilla, no un interruptor aparte. Botones: **Aleatorio**, **Guardar**, **Cancelar**.
+
+Español de Latinoamérica en toda la interfaz: **«Lentes»**, no «Gafas».
+
+## Las caras que se reparten solas son amables o neutras
+
+El avatar por defecto **se le asigna** al paciente; él no lo pidió. Entre las 30 expresiones del estilo hay furia, miedo, desdén y un monstruo, y cualquiera de ellas es un mal recibimiento cuando aparece sola la primera vez que alguien abre su perfil.
+
+Así que el reparto determinista sortea solo de `CARAS_AMABLES`, **17 de las 30**:
+
+> Sonrisa · Sonrisa amplia · Risa · Sonrisa con diastema · Enamorado · Enamorado 2 · Pícaro · Tierno · Tranquilo · Sin expresión · Serio · Solemne · Decidido · Explicando · Comiendo feliz · Mayor · Ojos cerrados
+
+Quedan fuera del reparto las 13 restantes: Asombro, Preocupado, Inquieto, Susto, Desconfiado, Desdén, Cansado, Agitado, Enojado con colmillo, Furia, Muy enojado, Cíclope y Monstruo.
+
+`Cansado` merece una palabra: no es hostil, pero esta es una aplicación de salud, y darle «cansado» de entrada a alguien que viene a cuidarse dice algo que nadie quiso decir.
+
+**El editor sigue ofreciendo las 30.** Elegir «Furia» a propósito es una broma del paciente con su propio avatar y no hay por qué impedirlo. La regla es sobre **quién decide**, no sobre qué caras existen.
+
+La lista se **deriva de `CARAS` filtrando** una lista de exclusión, no se escribe a mano: así una expresión nueva del estilo tiene que pasar por la exclusión en vez de colarse en el reparto por olvido.
+
+El determinismo no cambia: el mismo identificador sigue dando siempre la misma cara.
+
+### Cómo se comprueba
+
+`verificar:avatar` sortea **2 000 identificadores** y exige que ni uno caiga en las 13 excluidas — con 17 caras amables, que los seis ejemplos de la página salgan limpios no probaría nada. Y comprueba las dos mitades de la regla:
+
+- ninguna de las 13 incómodas se reparte sola;
+- las 17 amables salen **todas** (si el filtro se pasara de la raya y dejara el reparto en dos caras, esto lo ve);
+- el catálogo del editor sigue teniendo las 30, con Furia, Monstruo, Susto y Desdén nombrados uno a uno.
+
+## Migración 071 — una columna, aditiva
+
+```sql
+alter table configuracion_paciente
+  add column if not exists avatar_peeps jsonb;
+```
+
+`jsonb` y no ocho columnas: el estilo expone ocho categorías hoy y podría exponer otra mañana; con columnas, cada pieza nueva pide su migración y su `CHECK`. Es un documento cerrado — se lee y se escribe entero desde una sola pantalla, nunca se consulta por sus partes. Mismo criterio que `conclusion_valoracion.datos_calculadora` (042) y `calculadora_estado.datos` (067).
+
+**Sin `CHECK`**: la validación vive en la API, que compara contra las listas del estilo y puede decir cuál es el valor malo; un `CHECK` solo sabría decir que la fila no entra, y ese error llega al paciente como un 500.
+
+## Comprobación
+
+### `verificar:avatar` — en navegador real
+
+`npm run verificar:avatar -w @nutrismart/web-patient`. Levanta Vite solo, monta los componentes **reales** (`AvatarPeeps`, `EditorAvatar`) y sale con código 1 si algo falla. **Pasa entera.** Seis bloques:
+
+1. **Dibujo determinista** — dos renders del mismo valor dan el mismo SVG byte a byte; `avatarDeSemilla` da la misma configuración y el mismo SVG para el mismo identificador, también **en otra carga de la página**; ocho identificadores dan ocho caras distintas.
+2. **Avatar por defecto** — quien no ha personalizado nada recibe una cara y no sus iniciales, y cada identificador recibe la suya. Sin avatar **ni** identificador se cae a las iniciales. Y el dibujo llena su círculo en los 12 ejemplos, sin recorte ni hueco.
+3. **Ninguna petición externa** — se interceptan **todas** las peticiones del navegador: ninguna sale del propio origen. Además se revisa el SVG generado por dentro, buscando `href`/`src`/`url(...)` remotos, que es lo que una revisión de código no ve. Y se comprueba que el estilo sí se sirve desde el propio origen, porque «no hay peticiones externas» también lo cumpliría un avatar que no se dibuja.
+4. **Guardar y recargar** — se cambian cuatro piezas (una de ellas a «Ninguno»), se guarda, se **recarga de verdad** y vuelve exactamente lo guardado, incluido el `null`.
+5. **Sin desbordes a 320, 375 y 390 px** — la página no se desplaza en horizontal y nada del editor sobresale de la ventana. La fila de categorías se excluye del conteo porque se desplaza a propósito. La miniatura mide 66 / 80 / 84 px.
+6. **Capturas** en tema claro y oscuro.
+
+Capturas en `C:\nutrismart-despliegue\avatar-capturas\` (y en una carpeta temporal si esa ruta no existe, para que el arnés corra en otra máquina).
+
+### Lo demás
+
+- **Migraciones desde cero** en base vacía: 69 aplicadas, la 071 entre ellas. Segunda pasada: «Nada que aplicar». `avatar_peeps` queda `nullable=YES` y las siete columnas de la 059, `NOT NULL` e intactas.
+- **Viaje de ida y vuelta a la columna**, en SQL contra el esquema real: `NULL` antes de personalizar; tras el `upsert`, el documento con sus ocho claves y el `"accesorio": null` **sobrevive** (no se convierte en clave ausente); las columnas de la 059 siguen con sus valores.
+- `tsc --noEmit` en las tres apps: limpio.
+- `vite build` en las dos apps + `build` de la API: limpio.
+- **Todas las suites `verificar:*`**: `calculo`, `identificacion`, `resumen`, `habitos`, `labs-pdf`, `correos`, `busqueda`, `metricas`, `idioma`, `7700`, `calculadora`, `precarga`, `plan`, `lab2` — OK.
+
+### Dos cosas que ya venían rotas en `main` (`da7b5e6`), ajenas a R58
+
+Las dos se comprobaron en el worktree de `main` con la **misma** base de datos, y fallan igual ahí:
+
+1. **`npm run seed` no corre en una base desde cero.** `seed/dev_seed.sql:159` dice `on conflict (snapshot_id)` sobre `clinical_note`, y esa tabla es única por `(snapshot_id, tipo)` — no por `snapshot_id` solo. Postgres responde *«there is no unique or exclusion constraint matching the ON CONFLICT specification»* y el seed entero se cae.
+2. **`verificar:intercambios` falla en 3 casos** («huevo», «marañón», «pizza con piña»). No es falta de catálogo: `alimento_catalogo` tiene 4 658 filas puestas por las migraciones.
+
+### Un fallo que este trabajo destapó y sí se arregló
+
+`tailwind.config.js` de `web-patient` solo escaneaba `index.html` y `src/`. Las páginas de `verificacion/` montan los componentes reales, y sin escanearlas Tailwind no genera las clases que usan solo ellas: un `hidden` que no existe dejaba a la vista un SVG de trece mil caracteres y el arnés medía un desborde que la aplicación no tiene. Se añadió `./verificacion/**/*.{ts,tsx,html}` al `content`. **No engorda el CSS que se publica**: la entrada de producción sigue siendo `index.html` + `src/`.
+
+Y una clase que nunca había hecho nada: la rejilla del editor llevaba `xs:grid-cols-5`, pero el preset del sistema de diseño no define un breakpoint `xs`. Se quitó y se dejó en cuatro columnas fijas, que a 320 px es lo que deja la miniatura lo bastante grande para distinguir un peinado de otro.

@@ -24,10 +24,19 @@ import { ApiError } from '../lib/api'
 import { entrar, initKeycloak, salir } from '../lib/keycloak'
 import { usePerfil } from '../hooks/usePerfil'
 import { FONDOS, type Fondo } from '../lib/temas'
-import { Avatar } from '../components/Avatar'
-import { ConstructorAvatar } from '../components/perfil/ConstructorAvatar'
+import { lazy, Suspense } from 'react'
+import { AvatarPeeps } from '../components/avatar/AvatarPeeps'
+import { avatarDeSemilla, configSegura as configPeeps } from '../components/avatar/peeps'
+
+/**
+ * El editor entra con `lazy` — R58.
+ *
+ * Pesa lo suyo y la inmensa mayoria de las visitas a Perfil no lo abren:
+ * se viene a cambiar el nombre o el color. Cargandolo solo al pulsar
+ * «Personalizar avatar», quien no lo usa no lo descarga.
+ */
+const EditorAvatar = lazy(() => import('../components/avatar/EditorAvatar'))
 import { SelectorPaleta } from '../components/perfil/SelectorPaleta'
-import { configSegura } from '../components/perfil/avatar'
 import { NavBar } from '../components/NavBar'
 
 function Tarjeta({ titulo, pie, children }: { titulo: string; pie?: string; children: React.ReactNode }) {
@@ -49,7 +58,7 @@ export function Perfil() {
     cambiarFondo,
     cambiarPerfil,
     cambiarPaleta,
-    cambiarAvatar,
+    cambiarAvatarPeeps,
   } = usePerfil()
 
   const [nombre, setNombre] = useState('')
@@ -57,6 +66,8 @@ export function Perfil() {
   const [ocupado, setOcupado] = useState(false)
   const [aviso, setAviso] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** El editor de avatar abierto. Cerrado, se ve el avatar y un boton. */
+  const [editando, setEditando] = useState(false)
 
   useEffect(() => {
     void (async () => {
@@ -158,10 +169,11 @@ export function Perfil() {
           ← Inicio
         </button>
         <div className="flex items-center gap-3">
-          <Avatar
+          <AvatarPeeps
             nombre={perfil.nombre}
             fotoUrl={perfil.fotoUrl}
-            avatar={perfil.tieneAvatar ? perfil.avatar : null}
+            avatar={perfil.avatarPeeps}
+            semilla={perfil.pacienteId}
             size="lg"
           />
           <div className="min-w-0">
@@ -193,10 +205,11 @@ export function Perfil() {
           pie="Pega la dirección de una imagen. Debe empezar por https://"
         >
           <div className="flex items-center gap-3">
-            <Avatar
+            <AvatarPeeps
               nombre={nombre.trim() || perfil.nombre}
               fotoUrl={foto.trim() || null}
-              avatar={perfil.tieneAvatar ? perfil.avatar : null}
+              avatar={perfil.avatarPeeps}
+              semilla={perfil.pacienteId}
               size="md"
             />
             <input
@@ -235,18 +248,64 @@ export function Perfil() {
           </div>
         )}
 
-        {/* R53. Va DESPUÉS de la foto a propósito: la foto, si la hay,
-            tapa al avatar, y verlo en ese orden explica por qué el
-            avatar dejó de salir. */}
+        {/* Va DESPUÉS de la foto a propósito: la foto, si la hay, tapa al
+            avatar, y verlo en ese orden explica por qué el avatar dejó de
+            salir. */}
         <Tarjeta
           titulo="Tu avatar"
           pie={
             perfil.fotoUrl
               ? 'Ahora mismo se ve tu foto. Si la quitas, vuelve este avatar.'
-              : 'Elige una cara y ajústala a tu gusto.'
+              : 'Elige tu cara y ajústala a tu gusto.'
           }
         >
-          <ConstructorAvatar inicial={configSegura(perfil.avatar)} onGuardar={cambiarAvatar} />
+          {editando ? (
+            <Suspense
+              fallback={<div className="h-64 animate-pulse rounded-md bg-surface-2" />}
+            >
+              <EditorAvatar
+                nombre={perfil.nombre}
+                /*
+                  Si nunca lo personalizó, el editor arranca del avatar que
+                  ya está viendo —el de su identificador— y no de uno
+                  genérico: así «Guardar» sin tocar nada deja lo que había.
+                */
+                inicial={
+                  perfil.avatarPeeps
+                    ? configPeeps(perfil.avatarPeeps)
+                    : avatarDeSemilla(perfil.pacienteId)
+                }
+                onGuardar={async (c) => {
+                  await cambiarAvatarPeeps(c)
+                  setEditando(false)
+                }}
+                onCancelar={() => setEditando(false)}
+              />
+            </Suspense>
+          ) : (
+            <div className="flex items-center gap-3">
+              <AvatarPeeps
+                nombre={perfil.nombre}
+                avatar={perfil.avatarPeeps}
+                semilla={perfil.pacienteId}
+                size="xl"
+              />
+              <div className="min-w-0">
+                {!perfil.avatarPeeps && (
+                  <p className="mb-2 text-xs text-muted">
+                    Este es el avatar que te tocó. Puedes cambiarlo cuando quieras.
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setEditando(true)}
+                  className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover"
+                >
+                  Personalizar avatar
+                </button>
+              </div>
+            </div>
+          )}
         </Tarjeta>
 
         <Tarjeta

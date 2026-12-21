@@ -719,6 +719,24 @@ export interface AvatarPaciente {
   lentes: boolean
 }
 
+/**
+ * El avatar Open Peeps que el paciente personalizó — R58.
+ *
+ * `null` en `Perfil.avatarPeeps` significa que todavía NO lo ha hecho, y
+ * entonces se le dibuja el determinista de `pacienteId`. Es distinto de un
+ * objeto con valores por defecto: aquello sería una cara que él nunca eligió.
+ */
+export interface AvatarPeeps {
+  cabeza: string
+  cara: string
+  piel: string
+  colorCabello: string
+  colorRopa: string
+  barba: string | null
+  accesorio: string | null
+  mascarilla: string | null
+}
+
 export interface Perfil {
   modoDiario: ModoDiario
   fondo: 'neutro' | 'verde' | 'azul' | 'morado' | 'salmon' | 'cafe' | 'noche'
@@ -731,6 +749,10 @@ export interface Perfil {
   /** R53. Una de las diez de `lib/palette.ts`. */
   paleta: string
   avatar: AvatarPaciente
+  /** R58. null = no lo ha personalizado; se dibuja el de `pacienteId`. */
+  avatarPeeps: AvatarPeeps | null
+  /** Siembra el avatar por defecto. Es el uuid que ya tiene en su sesión. */
+  pacienteId: string
   /**
    * Si el paciente llegó a construirse un avatar.
    *
@@ -793,6 +815,27 @@ export function guardarPaleta(paleta: string): Promise<{ paleta: string }> {
   })
 }
 
+/** Guarda el avatar Open Peeps — R58. */
+export function guardarAvatarPeeps(avatar: AvatarPeeps): Promise<AvatarPeeps> {
+  return pedir('/api/paciente/perfil/avatar-peeps', {
+    method: 'PATCH',
+    conAuth: true,
+    body: JSON.stringify(avatar),
+  })
+}
+
+/**
+ * El avatar ANTERIOR (R53), conservado a propósito — R58.
+ *
+ * Su interfaz desapareció: la reemplazó el editor Open Peeps. Esto y su
+ * endpoint (`PATCH /api/paciente/perfil/avatar`) siguen en pie porque las
+ * siete columnas `avatar_*` de la migración 059 siguen en la base con lo que
+ * cada paciente eligió. Mientras ese dato exista, el camino para leerlo y
+ * escribirlo existe; borrarlo lo dejaría inalcanzable sin que nadie lo
+ * hubiera decidido.
+ *
+ * Hoy no lo llama ninguna pantalla.
+ */
 export function guardarAvatar(avatar: AvatarPaciente): Promise<AvatarPaciente> {
   return pedir('/api/paciente/perfil/avatar', {
     method: 'PATCH',
