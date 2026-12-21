@@ -156,4 +156,13 @@ insert into clinical_note (clinica_id, snapshot_id, profesional_id, texto) value
   'Buena adherencia al plan. Pierde 4 kg y 4 cm de cintura. Glucemia en descenso pero aún alterada. Se mantiene el plan y se refuerza la actividad física.'),
  ('11111111-1111-1111-1111-111111111111','10000000-0000-0000-0000-000000000003','22222222-2222-2222-2222-222222222222',
   'Valoración inicial. Sin alteraciones metabólicas. Objetivo de pérdida de peso gradual.')
-on conflict (snapshot_id) do nothing;
+-- El unique de clinical_note es (snapshot_id, tipo), no (snapshot_id).
+--
+-- Lo cambio la migracion 043 al partir la nota en dos tipos, «clinica» y
+-- «consulta»; estas tres son de consulta, que es el valor por defecto de la
+-- columna. El seed se quedo con el destino antiguo, y Postgres no avisa de
+-- que el objetivo del on conflict no exista hasta que se ejecuta: respondia
+-- «there is no unique or exclusion constraint matching the ON CONFLICT
+-- specification» y tumbaba el seed ENTERO, no solo este insert. Es decir,
+-- `npm run seed` no funcionaba en una base desde cero.
+on conflict (snapshot_id, tipo) do nothing;
