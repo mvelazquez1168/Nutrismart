@@ -23,11 +23,11 @@
  * la firma.
  */
 import { config } from '../config.js'
-import { enviarCorreo, type ResultadoEnvio } from '../email/enviar.js'
+import { enviarCorreoDetallado, type EnvioDetallado, type ResultadoEnvio } from '../email/enviar.js'
 import { boton, envoltorio, esc, nota, parrafo, titulo } from '../email/layout.js'
 import { obtenerMarca } from '../email/marca.js'
 
-export type { ResultadoEnvio }
+export type { EnvioDetallado, ResultadoEnvio }
 
 export interface DatosInvitacion {
   clinicaId: string
@@ -36,7 +36,18 @@ export interface DatosInvitacion {
   token: string
 }
 
-export async function enviarInvitacion(datos: DatosInvitacion): Promise<ResultadoEnvio> {
+/**
+ * La caducidad, dicha en un solo sitio.
+ *
+ * Son los 7 días del `default` de `expira_en` (migración 019). Está aquí
+ * como constante y no escrito a mano en cada frase porque el correo lo
+ * repite tres veces —cuerpo HTML, nota al pie y versión en texto— y tres
+ * copias de un número se desincronizan a la primera que alguien cambie el
+ * `default` en la base.
+ */
+const DIAS_VIGENCIA = 7
+
+export async function enviarInvitacion(datos: DatosInvitacion): Promise<EnvioDetallado> {
   const enlace = `${config.pacAppUrl}/activar?token=${datos.token}`
   const marca = await obtenerMarca(datos.clinicaId)
 
@@ -53,17 +64,38 @@ export async function enviarInvitacion(datos: DatosInvitacion): Promise<Resultad
       <li>Apuntar lo que comes y tus medidas</li>
     </ul>`,
     boton(enlace, 'Activar mi cuenta', marca.colorPrimario),
-    nota('El enlace caduca en 7 días y es personal. Si no esperabas esta invitación, ignora este correo.'),
+    /*
+     * El enlace también escrito, debajo del botón.
+     *
+     * Hay clientes de correo que no pintan el botón —texto plano, imágenes
+     * bloqueadas, vistas previas— y entonces el mensaje llegaba sin forma
+     * de entrar: todo lo que decía estaba en un `href` invisible. Escrito,
+     * se puede copiar y pegar, o dictar por teléfono.
+     */
+    parrafo(
+      `Si el botón no funciona, copia esta dirección en tu navegador:<br>` +
+        `<span style="word-break:break-all;font-size:13px;color:#555555;">${esc(enlace)}</span>`,
+    ),
+    nota(
+      `El enlace es personal y vence ${DIAS_VIGENCIA} días después de recibirlo. ` +
+        'Si ya venció, pídele a tu nutricionista que te envíe uno nuevo. ' +
+        'Si no esperabas esta invitación, puedes ignorar este correo.',
+    ),
   ].join('\n')
 
-  const resultado = await enviarCorreo({
+  const envio = await enviarCorreoDetallado({
     para: datos.correoPaciente,
     asunto: `Tu invitación a NutriSmart — ${marca.nombreClinica}`,
     html: envoltorio(marca, cuerpo),
     texto:
-      `Hola ${datos.nombrePaciente},\n\n` +
-      `Tu nutricionista de ${marca.nombreClinica} te invita a NutriSmart. Entra en:\n${enlace}\n\n` +
-      `El enlace caduca en 7 días. Si no esperabas esta invitación, ignora este correo.`,
+      `Hola ${datos.nombrePaciente}:\n\n` +
+      `Tu nutricionista de ${marca.nombreClinica} te invitó a NutriSmart, donde vas a poder ` +
+      `ver tus citas y confirmarlas, consultar tu plan y tus acuerdos, y apuntar lo que comes ` +
+      `y tus medidas.\n\n` +
+      `Activa tu cuenta aquí:\n${enlace}\n\n` +
+      `El enlace es personal y vence ${DIAS_VIGENCIA} días después de recibirlo. Si ya venció, ` +
+      `pídele a tu nutricionista que te envíe uno nuevo.\n\n` +
+      `Si no esperabas esta invitación, puedes ignorar este correo.`,
     tipo: 'invitacion-paciente',
   })
 
@@ -71,9 +103,9 @@ export async function enviarInvitacion(datos: DatosInvitacion): Promise<Resultad
   // existe en la base y el profesional puede entregarlo por otra vía.
   // Es el plan B inmediato, y sin esto habría que ir a buscarlo a la
   // base de datos.
-  if (resultado === 'fallo') {
+  if (envio.resultado === 'fallo') {
     console.log(`[PAC] Enlace de activación: ${enlace}`)
   }
 
-  return resultado
+  return envio
 }

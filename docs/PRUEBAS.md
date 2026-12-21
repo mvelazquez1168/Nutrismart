@@ -6325,3 +6325,167 @@ Las dos se comprobaron en el worktree de `main` con la **misma** base de datos, 
 `tailwind.config.js` de `web-patient` solo escaneaba `index.html` y `src/`. Las páginas de `verificacion/` montan los componentes reales, y sin escanearlas Tailwind no genera las clases que usan solo ellas: un `hidden` que no existe dejaba a la vista un SVG de trece mil caracteres y el arnés medía un desborde que la aplicación no tiene. Se añadió `./verificacion/**/*.{ts,tsx,html}` al `content`. **No engorda el CSS que se publica**: la entrada de producción sigue siendo `index.html` + `src/`.
 
 Y una clase que nunca había hecho nada: la rejilla del editor llevaba `xs:grid-cols-5`, pero el preset del sistema de diseño no define un breakpoint `xs`. Se quitó y se dejó en cuatro columnas fijas, que a 320 px es lo que deja la miniatura lo bastante grande para distinguir un peinado de otro.
+
+---
+
+# R59 · La invitación al paciente, cuando el correo no sale
+
+## El caso
+
+Se creó un paciente en producción, se pulsó «Invitar a la app» y el correo nunca
+llegó.
+
+## Por qué: la causa es de configuración, no de código ni de dominio
+
+**El dominio está bien.** Comprobado por DNS público, sin entrar al servidor:
+
+| Registro | Resultado |
+|---|---|
+| `resend._domainkey.nutrismart.solutechit.com` | **DKIM presente**, clave RSA válida |
+| `send.nutrismart.solutechit.com` TXT | **SPF presente** (`v=spf1 include:_spf.forge.rmta.net ~all`, vía CNAME a Resend) |
+| `send.nutrismart.solutechit.com` MX | `feedback.forge.rmta.net` — el retorno de rebotes de Resend |
+| `_dmarc.solutechit.com` | `v=DMARC1; p=none` — aplica al subdominio por dominio organizacional |
+
+Es la configuración completa que pide Resend para un dominio verificado. **No
+hay nada que arreglar en el DNS.**
+
+Nota: `nutrismart.solutechit.com` no tiene SPF propio, y **no hace falta**: SPF se
+evalúa contra el remitente de sobre, que Resend pone en el subdominio `send.`, y
+la alineación con DMARC la da el DKIM del dominio. El SPF de `solutechit.com` no
+se hereda a los subdominios.
+
+**Lo que falta es `RESEND_FROM` en el `.env` del servidor.** Es exactamente el
+pendiente nº 1 que esta misma bitácora dejó escrito en la sección «Correo
+saliente de Keycloak», y que ya había tumbado los seis avisos de agenda de R54:
+
+> `RESEND_FROM=NutriSmart <noreply@nutrismart.solutechit.com>`. Sin esto, los
+> correos de la API siguen saliendo por el *sandbox* y **no llegan a ningún
+> paciente**.
+
+Sin esa variable, `config.ts` cae al remitente de reserva
+`NutriSmart <onboarding@resend.dev>` — el cajón de arena de Resend, que **solo
+entrega a la dirección verificada de la cuenta**. A un paciente no le llega nada.
+
+**No se pudo leer el `.env` de producción para confirmarlo** (no hay SSH desde
+esta máquina: el usuario de AWS solo tiene ECR y el puerto 22 está cerrado), ni
+se pegaron logs de producción en el encargo. Lo de arriba es la hipótesis que
+explica el síntoma y que esta misma bitácora ya documentó como pendiente; se
+confirma en un minuto con el paso 1 de «Qué hacer en el servidor», abajo.
+
+## Lo que sí era un defecto de la aplicación
+
+La API **ya** devolvía un mensaje honesto —«Invitación creada, pero el correo no
+salió»—. El defecto estaba en lo que se hacía con él:
+
+1. **La pantalla pintaba el fallo igual que el acierto**: la misma caja gris, la
+   misma tipografía, sin color ni icono. `emailEnviado` llegaba a la pantalla y
+   no se usaba para nada. Un aviso que se ve igual que un acierto no es un aviso.
+2. **No quedaba registro de por qué.** La fila guardaba `email_enviado = false`
+   y nada más. «No hay clave», «el remitente es el cajón de arena», «la dirección
+   no es válida» y «se cayó la red» se arreglan en cuatro sitios distintos, y la
+   base no distinguía entre ellos.
+3. **El estado no sobrevivía a la recarga.** Al volver a abrir la ficha, se
+   ofrecía «Invitar a la app» como si nunca se hubiera intentado.
+
+## Qué se cambió
+
+- **Migración 072**, aditiva: `email_resultado`, `email_motivo` y
+  `email_intentado_en` en `invitacion_paciente`. Las tres nullable: `null` es
+  «invitación anterior a esta migración», y no se inventa un resultado para
+  filas de las que no se sabe nada.
+- **`email/enviar.ts`**: `enviarCorreoDetallado` devuelve el desenlace **con su
+  motivo**, legible y sin secretos. Y detecta el remitente de cajón de arena
+  **antes** de llamar a Resend: llamando, el proveedor responde con un error que
+  habla del destinatario y manda a revisar el correo del paciente, que está bien.
+- **La ficha del paciente** trae `invitacion` con cinco estados: `sin_invitar`,
+  `enviada`, `fallo`, `caducada`, `aceptada`. `caducada` está aparte de `fallo`
+  a propósito: se arregla mandando otra invitación, no revisando el servidor.
+- **La pantalla** pinta el fallo en color de alerta, con ⚠, `role="alert"` y el
+  motivo debajo; y el botón dice «Reenviar invitación» en cuanto consta un
+  intento anterior, venga de esta sesión o de la ficha.
+- **El correo** lleva ahora el enlace también escrito debajo del botón (hay
+  clientes que no pintan el botón), y explica la caducidad y qué hacer si ya
+  venció.
+
+## Los otros envíos con el mismo mecanismo
+
+Siete módulos mandan correo por la API: `pac/email.ts` (invitación),
+`email/notificaciones.ts` (cinco avisos), `agenda/email-recordatorio.ts`,
+`email/agenda-avisos.ts`, `email/cumpleanos.ts`, `equipo/email.ts` (alta de
+profesional) y `rpm/email-alerta.ts` (alertas de seguimiento).
+
+**Con el mismo defecto, y corregidos:**
+
+- **`rpm/email-alerta.ts`** — la rama «sin Resend» hacía `enviados++`, así que el
+  servidor registraba «6 alertas enviadas» donde no salió ni una. Un fallo
+  contado como acierto es peor que un fallo a secas, porque nadie va a mirarlo.
+- **`equipo/email.ts` y `rpm/email-alerta.ts`** construían **su propio** cliente
+  de Resend, saltándose `email/enviar.ts` —que dice de sí mismo ser «el único
+  sitio que habla con Resend»— y por tanto la comprobación del cajón de arena.
+  Los dos pasan ya por el módulo común.
+
+**Sin ese defecto, no se tocan:** `email/notificaciones.ts`,
+`agenda/email-recordatorio.ts`, `email/agenda-avisos.ts` y `email/cumpleanos.ts`
+ya devuelven el resultado del envío y pasan por el módulo común.
+
+**Un caso que NO es el mismo defecto:** `rpm/email-alerta.ts` marca
+`email_enviado = true` **antes** de enviar. Es una decisión documentada en el
+propio módulo —a lo sumo una vez, en vez de reenviar en cada ciclo si falla entre
+el envío y el UPDATE— y se deja como está.
+
+## Comprobación — `verificar:invitacion`
+
+```
+npm run verificar:invitacion -w @nutrismart/api
+```
+
+**Pasa entera**, 24 comprobaciones. **No sale ni un correo real.**
+
+> **Esto hay que leerlo antes de tocar el arnés.** La primera versión del script
+> **sí mandó correo de verdad**: el `.env` de la raíz lleva la clave de Resend de
+> producción, `config.ts` la carga con dotenv al importarse, y cambiar
+> `process.env` desde dentro del proceso llegaba tarde — el cliente ya estaba
+> construido con la clave buena. Lo que parecía un escenario de prueba era un
+> envío real a una dirección de ejemplo.
+>
+> Ahora cada escenario corre en un **proceso hijo** con su entorno puesto desde
+> fuera. Dos cosas lo hacen seguro: dotenv **no pisa** una variable que ya exista
+> —así que la del `.env` no se carga nunca— y la clave que se pone es **falsa**.
+
+Los seis bloques:
+
+1. **Sin `RESEND_API_KEY`**: desenlace `sin_configurar`, el motivo nombra la
+   variable que falta, y el correo entero se imprime (ese es el buzón de pruebas).
+2. **Con clave y sin `RESEND_FROM`** — el caso de producción: se detecta el cajón
+   de arena, el desenlace es `fallo`, el motivo dice qué arreglar y dónde, y **no
+   se llega a llamar al proveedor**.
+3. **Clave inválida con remitente propio**: el rechazo del proveedor se traduce a
+   `fallo` con su motivo (`validation_error — API key is invalid`).
+4. **El correo del paciente**: enlace a `https://pacientes-nutrismart.solutechit.com`,
+   caducidad explicada, qué hacer si venció, tildes intactas y español
+   latinoamericano.
+5. **La migración 072**: las tres columnas existen, son nullable, y ninguna fila
+   vieja quedó con un resultado inventado.
+6. **El estado de la ficha**: es uno de los cinco, y el motivo solo aparece
+   cuando algo falló.
+
+En los bloques 2 y 3 se comprueba además que **la clave no aparece** ni en el
+motivo ni en nada de lo registrado.
+
+Aparte: `tsc --noEmit` y `build` de la API y de la app profesional, limpios, y la
+migración 072 aplicada sobre la base de desarrollo real.
+
+## Qué hacer en el servidor (sin secretos aquí)
+
+1. En el `.env` de `/opt/nutrismart`, añadir
+   `RESEND_FROM=NutriSmart <noreply@nutrismart.solutechit.com>`
+   y comprobar que `PAC_APP_URL=https://pacientes-nutrismart.solutechit.com`.
+   Sin lo segundo, el enlace del correo apunta a `localhost`.
+2. Reiniciar la API y correr las migraciones:
+   `docker exec nutrismart-api-prod node dist/migrate.js` — tiene que aplicar la **072**.
+3. Invitar a un paciente de prueba con un buzón propio y confirmar que llega.
+4. Si no llegara, la ficha ahora **dice el motivo en pantalla**, y queda en la
+   fila (`email_resultado`, `email_motivo`).
+
+**Variables de entorno nuevas: ninguna.** `RESEND_FROM` y `PAC_APP_URL` ya
+existían en el código como opcionales; lo que falta es su valor en el servidor.

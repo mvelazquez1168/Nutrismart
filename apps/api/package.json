@@ -21,7 +21,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "verificar:busqueda": "tsx src/dietetico/verificar-busqueda.ts",
     "verificar:metricas": "tsx src/dietetico/verificar-metricas.ts",
-    "verificar:idioma": "tsx src/dietetico/verificar-idioma.ts"
+    "verificar:idioma": "tsx src/dietetico/verificar-idioma.ts",
+    "verificar:invitacion": "tsx verificacion/verificar-invitacion.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",

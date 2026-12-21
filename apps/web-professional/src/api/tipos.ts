@@ -49,6 +49,23 @@ export interface PacienteDetalle {
   alergias: { descripcion: string }[]
   nutricionista: string | null
   baja: { motivo: string | null; fecha: string } | null
+  /** En qué quedó la invitación a la app — R59. */
+  invitacion: EstadoInvitacion
+}
+
+/**
+ * En qué quedó la invitación a la app del paciente.
+ *
+ * `caducada` está aparte de `fallo` a propósito: el correo salió y el
+ * plazo se agotó, que se arregla mandando otra invitación y no revisando
+ * el servidor.
+ */
+export interface EstadoInvitacion {
+  estado: 'sin_invitar' | 'enviada' | 'fallo' | 'caducada' | 'aceptada'
+  /** Por qué no salió el correo. Solo en `fallo`. */
+  motivo: string | null
+  expiraEn: string | null
+  intentadoEn: string | null
 }
 
 /** Cuerpo de POST y PUT. Coincide con validarPaciente() de la API. */
