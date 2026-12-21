@@ -129,6 +129,51 @@ export const CARAS = [
   { v: 'monster', e: 'Monstruo' },
 ] as const
 
+/**
+ * Las caras que se pueden repartir SIN que nadie las haya elegido.
+ *
+ * El avatar por defecto se le asigna al paciente; él no lo pidió. Entre las
+ * 30 expresiones del estilo hay furia, miedo, desdén y un monstruo, y
+ * cualquiera de ellas es un mal recibimiento cuando aparece sola, la primera
+ * vez que alguien abre su perfil y se encuentra una cara que no escogió.
+ *
+ * Así que lo determinista reparte solo de esta lista. **El editor sigue
+ * ofreciendo las 30**: elegir «Furia» a propósito es una broma del paciente
+ * con su propio avatar, y eso no hay por qué impedirlo. La diferencia está
+ * en quién decide.
+ *
+ * Queda fuera todo lo que sea enojo (`angryWithFang`, `rage`, `veryAngry`),
+ * miedo (`fear`, `concernedFear`), preocupación (`concerned`), sorpresa
+ * (`awe`), desdén (`contempt`), desconfianza (`suspicious`), agobio
+ * (`tired`, `hectic`) y lo que ni siquiera es una cara humana (`cyclops`,
+ * `monster`).
+ *
+ * `tired` merece una palabra: no es hostil, pero esta es una aplicación de
+ * salud, y darle «cansado» de entrada a alguien que viene a cuidarse dice
+ * algo que nadie quiso decir.
+ *
+ * Se deriva de `CARAS` filtrando, y no se escribe a mano, para que una cara
+ * nueva del estilo tenga que pasar por la lista de exclusión en vez de
+ * colarse en el reparto por olvido.
+ */
+const CARAS_INCOMODAS: readonly string[] = [
+  'awe',
+  'concerned',
+  'concernedFear',
+  'fear',
+  'suspicious',
+  'contempt',
+  'tired',
+  'hectic',
+  'angryWithFang',
+  'rage',
+  'veryAngry',
+  'cyclops',
+  'monster',
+]
+
+export const CARAS_AMABLES = CARAS.filter((c) => !CARAS_INCOMODAS.includes(c.v))
+
 export const BARBAS = [
   { v: 'chin', e: 'Barba de candado' },
   { v: 'full', e: 'Barba completa' },
@@ -335,7 +380,8 @@ export function avatarDeSemilla(identificador: string): ConfigPeeps {
   const r = generador(semillaDe(identificador))
   return {
     cabeza: elegir(CABEZAS, r).v,
-    cara: elegir(CARAS, r).v,
+    // De CARAS_AMABLES, no de CARAS. Ver la nota de esa lista.
+    cara: elegir(CARAS_AMABLES, r).v,
     piel: elegir(PIELES, r).v,
     colorCabello: elegir(COLORES_CABELLO, r).v,
     colorRopa: elegir(COLORES_ROPA, r).v,

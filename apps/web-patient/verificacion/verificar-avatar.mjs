@@ -304,6 +304,64 @@ try {
   })
   ok(respaldos.iniciales && respaldos.sinSvg, 'sin avatar NI identificador se cae a las iniciales')
 
+  /*
+   * Ninguna cara incomoda se reparte sola.
+   *
+   * No basta con mirar los seis ejemplos de la pagina: con 17 expresiones
+   * amables, que seis sorteos salgan limpios no prueba nada. Se sortean DOS
+   * MIL identificadores y se exige que ni uno caiga en la lista de
+   * exclusion. Y se comprueba la otra mitad —que el editor SI las ofrece—,
+   * porque la regla es sobre quien decide, no sobre que caras existen.
+   */
+  const caras = await p1.evaluate(() => {
+    const { avatarDeSemilla, CARAS, CARAS_AMABLES } = window.__peeps
+    const amables = new Set(CARAS_AMABLES.map((c) => c.v))
+    const prohibidas = CARAS.filter((c) => !amables.has(c.v)).map((c) => c.v)
+    const repartidas = new Set()
+    const coladas = []
+    for (let i = 0; i < 2000; i += 1) {
+      const cara = avatarDeSemilla(`paciente-${i}`).cara
+      repartidas.add(cara)
+      if (prohibidas.includes(cara)) coladas.push(`paciente-${i}: ${cara}`)
+    }
+    return {
+      total: CARAS.length,
+      amables: CARAS_AMABLES.length,
+      prohibidas,
+      coladas,
+      distintasRepartidas: repartidas.size,
+      // Cada expresion amable sigue siendo alcanzable: si el filtro se
+      // pasara de la raya y dejara el reparto en dos caras, esto lo ve.
+      noRepartidas: CARAS_AMABLES.filter((c) => !repartidas.has(c.v)).map((c) => c.e),
+    }
+  })
+  ok(
+    caras.coladas.length === 0,
+    `en 2000 identificadores no sale ninguna de las ${caras.prohibidas.length} caras incomodas`,
+  )
+  if (caras.coladas.length > 0) console.log('    ' + caras.coladas.slice(0, 5).join('\n    '))
+  ok(
+    caras.noRepartidas.length === 0,
+    `y las ${caras.amables} amables salen todas (${caras.distintasRepartidas} distintas en el sorteo)`,
+  )
+  if (caras.noRepartidas.length > 0) console.log('    sin salir: ' + caras.noRepartidas.join(', '))
+  ok(
+    caras.total === 30 && caras.amables < caras.total,
+    `el editor sigue ofreciendo las ${caras.total} expresiones, no solo las ${caras.amables} amables`,
+  )
+
+  const enElEditor = await p1.evaluate(() => {
+    const { CARAS } = window.__peeps
+    // Las incomodas que mas importa que sigan estando: son las que alguien
+    // elegiria a proposito, de broma, y las que el filtro podria haberse
+    // llevado por delante si se hubiera aplicado en el sitio equivocado.
+    return ['rage', 'monster', 'fear', 'contempt'].filter((v) => !CARAS.some((c) => c.v === v))
+  })
+  ok(
+    enElEditor.length === 0,
+    'Furia, Monstruo, Susto y Desden siguen en el catalogo que ve el editor',
+  )
+
   /* ---- 3. Ninguna peticion externa ---- */
   console.log('\n\u2500\u2500 3. Ninguna peticion externa \u2500\u2500')
   /*

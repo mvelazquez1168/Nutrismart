@@ -6253,6 +6253,32 @@ Ocho categorías, con todas las piezas que el estilo permite: Cabello (48), Expr
 
 Español de Latinoamérica en toda la interfaz: **«Lentes»**, no «Gafas».
 
+## Las caras que se reparten solas son amables o neutras
+
+El avatar por defecto **se le asigna** al paciente; él no lo pidió. Entre las 30 expresiones del estilo hay furia, miedo, desdén y un monstruo, y cualquiera de ellas es un mal recibimiento cuando aparece sola la primera vez que alguien abre su perfil.
+
+Así que el reparto determinista sortea solo de `CARAS_AMABLES`, **17 de las 30**:
+
+> Sonrisa · Sonrisa amplia · Risa · Sonrisa con diastema · Enamorado · Enamorado 2 · Pícaro · Tierno · Tranquilo · Sin expresión · Serio · Solemne · Decidido · Explicando · Comiendo feliz · Mayor · Ojos cerrados
+
+Quedan fuera del reparto las 13 restantes: Asombro, Preocupado, Inquieto, Susto, Desconfiado, Desdén, Cansado, Agitado, Enojado con colmillo, Furia, Muy enojado, Cíclope y Monstruo.
+
+`Cansado` merece una palabra: no es hostil, pero esta es una aplicación de salud, y darle «cansado» de entrada a alguien que viene a cuidarse dice algo que nadie quiso decir.
+
+**El editor sigue ofreciendo las 30.** Elegir «Furia» a propósito es una broma del paciente con su propio avatar y no hay por qué impedirlo. La regla es sobre **quién decide**, no sobre qué caras existen.
+
+La lista se **deriva de `CARAS` filtrando** una lista de exclusión, no se escribe a mano: así una expresión nueva del estilo tiene que pasar por la exclusión en vez de colarse en el reparto por olvido.
+
+El determinismo no cambia: el mismo identificador sigue dando siempre la misma cara.
+
+### Cómo se comprueba
+
+`verificar:avatar` sortea **2 000 identificadores** y exige que ni uno caiga en las 13 excluidas — con 17 caras amables, que los seis ejemplos de la página salgan limpios no probaría nada. Y comprueba las dos mitades de la regla:
+
+- ninguna de las 13 incómodas se reparte sola;
+- las 17 amables salen **todas** (si el filtro se pasara de la raya y dejara el reparto en dos caras, esto lo ve);
+- el catálogo del editor sigue teniendo las 30, con Furia, Monstruo, Susto y Desdén nombrados uno a uno.
+
 ## Migración 071 — una columna, aditiva
 
 ```sql

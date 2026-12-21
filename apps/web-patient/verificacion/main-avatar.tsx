@@ -21,6 +21,7 @@ import { AvatarPeeps, cargarDibujante, useAvatarSvg } from '../src/components/av
 import {
   CABEZAS,
   CARAS,
+  CARAS_AMABLES,
   BARBAS,
   ACCESORIOS,
   MASCARILLAS,
@@ -49,7 +50,8 @@ function leerGuardado(): ConfigPeeps | null {
 
 Object.assign(window as unknown as Record<string, unknown>, {
   __peeps: {
-    CABEZAS, CARAS, BARBAS, ACCESORIOS, MASCARILLAS, PIELES, COLORES_CABELLO, COLORES_ROPA,
+    CABEZAS, CARAS, CARAS_AMABLES, BARBAS, ACCESORIOS, MASCARILLAS, PIELES, COLORES_CABELLO,
+    COLORES_ROPA,
     CONFIG_POR_DEFECTO, avatarAleatorio, avatarDeSemilla, configSegura, opcionesDiceBear, semillaDe,
     cargarDibujante,
   },
