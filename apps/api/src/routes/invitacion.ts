@@ -15,7 +15,7 @@ import { pool } from '../db.js'
 import { requireAuth, requireAuthPaciente } from '../auth.js'
 import { resolverAlcance } from '../pacientes/acceso.js'
 import { pacienteVisible } from './consultas.js'
-import { enviarInvitacion, type ResultadoEnvio } from '../pac/email.js'
+import { enviarInvitacion, type EnvioDetallado, type ResultadoEnvio } from '../pac/email.js'
 import { config } from '../config.js'
 
 function sinProfesional() {
@@ -116,7 +116,10 @@ export async function registerInvitacionRoutes(app: FastifyInstance): Promise<vo
       // El correo va DESPUÉS de confirmar. Si falla, la invitación ya
       // existe y el profesional puede entregar el enlace a mano; al
       // revés habría enlaces enviados que no existen en la base.
-      let envio: ResultadoEnvio = 'fallo'
+      let envio: EnvioDetallado = {
+        resultado: 'fallo',
+        motivo: 'El intento de envío no llegó a completarse.',
+      }
       try {
         envio = await enviarInvitacion({
           // R54: la marca (nombre, color y logo) se lee de brand_config
@@ -126,25 +129,70 @@ export async function registerInvitacionRoutes(app: FastifyInstance): Promise<vo
           nombrePaciente: p.nombre,
           token,
         })
-        if (envio === 'enviado') {
-          await pool.query(`update invitacion_paciente set email_enviado = true where id = $1`, [
-            invitacion.id,
-          ])
-        }
       } catch (e) {
-        request.log.error({ e }, 'pac: fallo al enviar la invitación')
+        // Que `enviarInvitacion` lance es un fallo del armado del correo
+        // —leer la marca, por ejemplo—, no del envío. Se trata igual: la
+        // invitación vale y el motivo tiene que quedar escrito.
+        request.log.error({ err: e }, 'pac: excepción al enviar la invitación')
+        envio = {
+          resultado: 'fallo',
+          motivo: `No se pudo preparar el correo: ${e instanceof Error ? e.message : 'causa desconocida'}`,
+        }
       }
+
+      /*
+       * El intento queda escrito en la fila, salga o no.
+       *
+       * Es lo que faltaba el día que no llegó el correo en producción:
+       * `email_enviado = false` decía que no salió y no decía por qué, y
+       * cada causa se arregla en un sitio distinto (migración 072).
+       *
+       * Fuera de la transacción de arriba y en su propio try: si este
+       * update falla, la invitación sigue siendo válida y el profesional
+       * ya tiene el enlace en pantalla. Perder la bitácora es malo;
+       * tumbar la invitación por no poder escribirla, peor.
+       */
+      try {
+        await pool.query(
+          `update invitacion_paciente
+              set email_enviado = $2, email_resultado = $3,
+                  email_motivo = $4, email_intentado_en = now()
+            where id = $1`,
+          [invitacion.id, envio.resultado === 'enviado', envio.resultado, envio.motivo],
+        )
+      } catch (e) {
+        request.log.error({ err: e }, 'pac: no se pudo registrar el intento de envío')
+      }
+
+      // Al log estructurado, además de a la consola del módulo de correo:
+      // es donde se mira cuando alguien pregunta «¿se mandó o no?».
+      const registro = {
+        invitacionId: invitacion.id,
+        pacienteId: id,
+        resultado: envio.resultado,
+        motivo: envio.motivo,
+      }
+      if (envio.resultado === 'enviado') request.log.info(registro, 'pac: invitación enviada')
+      else request.log.warn(registro, 'pac: la invitación no se envió')
 
       const MENSAJE: Record<ResultadoEnvio, string> = {
         enviado: `Invitación enviada a ${p.correo}`,
         sin_configurar:
-          'Invitación creada. No hay correo configurado: entrega el enlace tú mismo.',
-        fallo: 'Invitación creada, pero el correo no salió. Entrega el enlace tú mismo.',
+          'La invitación quedó creada, pero NO se envió ningún correo: este servidor no tiene el correo configurado. Entrégale el enlace tú misma.',
+        fallo: `La invitación quedó creada, pero el correo NO salió. ${p.correo} no recibió nada. Entrégale el enlace tú misma.`,
       }
 
       return reply.code(201).send({
-        mensaje: MENSAJE[envio],
-        emailEnviado: envio === 'enviado',
+        mensaje: MENSAJE[envio.resultado],
+        emailEnviado: envio.resultado === 'enviado',
+        /*
+         * El motivo viaja a la pantalla.
+         *
+         * No es un detalle de implementación: «falta RESEND_FROM en el
+         * servidor» es lo que convierte un «no salió» en algo que alguien
+         * puede arreglar. No lleva secretos (ver `email/enviar.ts`).
+         */
+        motivo: envio.motivo,
         // El enlace se devuelve siempre a quien acaba de crearlo. Ya está
         // autorizado a invitar a este paciente, y sin esto una caída del
         // correo deja la invitación inservible.
