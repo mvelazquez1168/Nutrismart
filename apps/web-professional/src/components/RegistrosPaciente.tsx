@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'react'
 import { ApiError, apiDelete, apiGet, apiPost } from '../api/client'
+import { PartesBienestar, type ParteBienestar } from './rpm/PartesBienestar'
 
 const FRANJA: Record<string, string> = {
   desayuno: 'Desayuno',
@@ -60,6 +61,8 @@ interface Respuesta {
   dias: number
   comidas: Comida[]
   metricas: Medida[]
+  /** El parte diario del paciente, con su nota — R59. */
+  bienestar: ParteBienestar[]
 }
 
 interface Tarea {
@@ -340,6 +343,21 @@ export function RegistrosPaciente({ pacienteId }: { pacienteId: string }) {
             ))}
           </div>
         )}
+      </section>
+
+      {/*
+        «Cómo se ha sentido», con la nota — R59.
+
+        Va ANTES del diario y de las medidas, a propósito: es lo que el
+        paciente escribe con sus propias palabras, y es con lo que conviene
+        empezar a preparar la consulta. Las cifras se repasan después.
+      */}
+      <section className="rounded-lg border border-border bg-surface p-5 shadow-sm">
+        <h3 className="mb-1 font-semibold text-ink">Cómo se ha sentido</h3>
+        <p className="mb-3 text-xs text-muted">
+          Es lo que reporta el paciente desde su aplicación, no una exploración clínica.
+        </p>
+        <PartesBienestar partes={datos.bienestar} />
       </section>
 
       <section className="rounded-lg border border-border bg-surface p-5 shadow-sm">

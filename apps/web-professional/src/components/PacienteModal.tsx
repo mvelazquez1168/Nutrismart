@@ -390,7 +390,9 @@ export function PacienteModal({ abierto, paciente, onCerrar, onGuardado }: Props
             etiqueta="Alergias e intolerancias"
             requerido
             error={errores['alergias']}
-            ayuda={'Si no tiene ninguna, márcalo explícitamente con "Ninguna"'}
+            ayuda={
+              'Una palabra por etiqueta: escribe cada una y presiona Espacio, Enter o coma. Si no tiene ninguna, márcalo explícitamente con "Ninguna"'
+            }
           >
             <ChipsInput
               id="alergias"
@@ -400,6 +402,7 @@ export function PacienteModal({ abierto, paciente, onCerrar, onGuardado }: Props
               hayError={Boolean(errores['alergias'])}
               sugerencias={['Ninguna']}
               disabled={guardando}
+              unaPalabra
             />
           </Campo>
         </fieldset>

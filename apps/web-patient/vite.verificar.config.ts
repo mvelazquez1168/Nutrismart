@@ -23,6 +23,33 @@ const r = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 export default defineConfig({
   root: r('./verificacion'),
   plugins: [react()],
+  /*
+   * La carpeta publica de la APLICACION, no la del arnes — R59.
+   *
+   * Con `root` apuntando a `verificacion/`, Vite busca los archivos estaticos
+   * en `verificacion/public/`, que no existe. Las ilustraciones de los grupos
+   * viven en `public/grupos/` y se piden como `/grupos/x.svg`: sin esto, las
+   * diez daban 404 y el arnes media una pantalla sin imagenes.
+   */
+  publicDir: r('./public'),
+  /*
+   * El arnes de «Mi plan» SI sustituye modulos — R59.
+   *
+   * El del avatar no necesitaba ninguno: se dibuja entero en el navegador.
+   * La pantalla del plan, en cambio, pide a la API, pasa por Keycloak y lee
+   * el perfil, y nada de eso existe en una pagina suelta. Lo que se mide es
+   * lo que pinta con una respuesta dada, asi que la respuesta la da el stub.
+   *
+   * Los alias NO afectan al arnes del avatar: aquellos modulos no importan
+   * `lib/api` ni `lib/keycloak`.
+   */
+  resolve: {
+    alias: [
+      { find: /^\.\.\/lib\/api$/, replacement: r('./verificacion/stub-api-plan.ts') },
+      { find: /^\.\.\/lib\/keycloak$/, replacement: r('./verificacion/stub-keycloak.ts') },
+      { find: /^\.\.\/hooks\/usePerfil$/, replacement: r('./verificacion/stub-perfil.tsx') },
+    ],
+  },
   build: { outDir: r('./verificacion/dist'), emptyOutDir: true },
   // El .env vive en la raiz del repo, igual que en vite.config.ts.
   envDir: r('../..'),

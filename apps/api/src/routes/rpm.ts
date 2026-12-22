@@ -20,6 +20,7 @@ import { pool } from '../db.js'
 import { requireAuth } from '../auth.js'
 import { esUuid } from '../pacientes/validacion.js'
 import { resolverAlcance } from '../pacientes/acceso.js'
+import { obtenerModulosApp } from '../pacientes/repositorio.js'
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
 
@@ -214,7 +215,20 @@ export async function registerRpmRoutes(app: FastifyInstance): Promise<void> {
           [pac.id, tenantId, meses],
         ),
         pool.query(
-          `select to_char(fecha,'YYYY-MM-DD') as fecha, estado, sintomas, nota
+          /*
+           * `updated_at` viaja por la HORA — R59.
+           *
+           * La tabla tiene un parte por día (`uq_bienestar_dia`), así que
+           * `fecha` no lleva hora. Pero el paciente puede corregir el parte
+           * del día: lo rellena por la mañana y por la tarde cambia de
+           * idea. `updated_at` dice CUÁNDO quedó como quedó, que es la hora
+           * que le interesa a quien lo lee.
+           *
+           * No hace falta deduplicar: el índice único garantiza una sola
+           * fila por día, y lo que se lee es siempre la versión vigente.
+           */
+          `select to_char(fecha,'YYYY-MM-DD') as fecha, estado, sintomas, nota,
+                  to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as actualizado_en
              from registro_bienestar
             where paciente_id = $1 and clinica_id = $2 and activo = true
               and fecha >= (now() at time zone 'America/Costa_Rica')::date - make_interval(months => $3)
@@ -305,9 +319,31 @@ export async function registerRpmRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
+      /*
+       * Los interruptores de la app del paciente viajan con el detalle — R59.
+       *
+       * Monitoreo necesita saber si el paciente TIENE forma de apuntar su
+       * peso para decidir si enseña la tarjeta «Peso en casa». Sin esto,
+       * la pantalla ofrecía una tarjeta vacía sin poder distinguir «no se
+       * ha pesado» de «no tiene dónde pesarse», que piden cosas distintas:
+       * lo primero se recuerda en consulta, lo segundo se arregla
+       * encendiendo el módulo.
+       *
+       * Se reutiliza `obtenerModulosApp`, que ya resuelve alcance; aquí el
+       * paciente ya pasó por su propia comprobación, así que no puede
+       * devolver null — y si lo hiciera, se cae a todo encendido, que es el
+       * valor de fábrica y el que menos esconde.
+       */
+      const modulos = (await obtenerModulosApp(tenantId, pac.id, alcance.restringirA)) ?? {
+        panelMacros: true,
+        diario: true,
+        pesoInicio: true,
+      }
+
       return reply.send({
         paciente: { id: pac.id, nombre: pac.nombre },
         meses,
+        modulos,
         metricas: metricas.rows.map((m) => ({
           tipo: m['tipo'],
           valor: num(m['valor']),
@@ -321,6 +357,7 @@ export async function registerRpmRoutes(app: FastifyInstance): Promise<void> {
           estado: Number(b['estado']),
           sintomas: (b['sintomas'] ?? []) as string[],
           nota: b['nota'],
+          actualizadoEn: b['actualizado_en'],
         })),
         sintomasFrecuentes: [...conteo.entries()]
           .map(([sintoma, veces]) => ({ sintoma, veces }))

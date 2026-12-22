@@ -19,9 +19,27 @@
  */
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ApiError, cumplirAcuerdo, getPlan, type PlanPaciente } from '../lib/api'
+import { ApiError, cumplirAcuerdo, getPlan, modulosDe, type PlanPaciente } from '../lib/api'
 import { entrar, initKeycloak } from '../lib/keycloak'
 import { NavBar } from '../components/NavBar'
+import { usePerfil } from '../hooks/usePerfil'
+import { MiPlan } from '../components/plan/MiPlan'
+
+/**
+ * Las dos vistas de esta pantalla — R59.
+ *
+ * Mismo patrón que «Apuntar» (`Registros.tsx`): botones segmentados, estado
+ * local sin URL. Es el único patrón de pestañas que tiene esta aplicación, y
+ * estrenar otro aquí dejaría dos formas de hacer lo mismo.
+ *
+ * «Lo prescrito» va primera porque es la que ya existía: quien entre
+ * buscando lo de siempre lo encuentra donde estaba.
+ */
+const VISTAS = [
+  { clave: 'prescrito', etiqueta: 'Lo prescrito' },
+  { clave: 'menu', etiqueta: 'Mi plan' },
+] as const
+type Vista = (typeof VISTAS)[number]['clave']
 
 /**
  * Las recomendaciones, listas para pintar una viñeta por cada una — R58.
@@ -66,6 +84,20 @@ function Tarjeta({ titulo, children }: { titulo: string; children: React.ReactNo
 export function Plan() {
   const navegar = useNavigate()
   const [plan, setPlan] = useState<PlanPaciente | null>(null)
+  const [vista, setVista] = useState<Vista>('prescrito')
+  /*
+   * `mostrar_panel_macros` también manda aquí — R59.
+   *
+   * El interruptor estaba cableado solo al panel de «Qué comí», y esta
+   * pantalla enseñaba kcal y gramos sin consultarlo. Son las mismas cifras y
+   * el mismo criterio clínico: apagarlo en un sitio y no en el otro deja al
+   * profesional creyendo que las ocultó.
+   *
+   * Mientras el perfil no ha llegado, `modulosDe` devuelve todo encendido:
+   * por defecto se ve lo mismo que hoy.
+   */
+  const { perfil } = usePerfil()
+  const mostrarMacros = modulosDe(perfil).panelMacros
   const [aviso, setAviso] = useState<string | null>(null)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -158,7 +190,44 @@ export function Plan() {
         )}
 
         {plan && (
+          <div
+            className="flex overflow-hidden rounded-md border border-border bg-surface"
+            role="tablist"
+            aria-label="Vistas del plan"
+          >
+            {VISTAS.map((v) => (
+              <button
+                key={v.clave}
+                type="button"
+                role="tab"
+                onClick={() => setVista(v.clave)}
+                aria-selected={vista === v.clave}
+                className={`flex-1 px-1 py-2.5 text-xs font-medium ${
+                  vista === v.clave ? 'bg-primary text-white' : 'text-ink'
+                }`}
+              >
+                {v.etiqueta}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {plan && vista === 'menu' && <MiPlan plan={plan} mostrarMacros={mostrarMacros} />}
+
+        {plan && vista === 'prescrito' && (
           <>
+            {/*
+              «Cuánto comer» obedece a `mostrar_panel_macros` — R59.
+
+              Son las mismas cifras que el panel de «Qué comí», que el
+              profesional ya podía apagar. Que aquí se vieran igual dejaba el
+              interruptor a medias: lo apagaba en una pantalla y el paciente
+              seguía leyendo sus kcal en la otra.
+
+              Se oculta la TARJETA entera, no solo los números: una tarjeta
+              titulada «Cuánto comer» sin ninguna cantidad no dice nada.
+            */}
+            {mostrarMacros && (
             <Tarjeta titulo="Cuánto comer">
               <p className="text-3xl font-bold text-primary">
                 {plan.kcal ?? '—'}
@@ -199,6 +268,7 @@ export function Plan() {
                 </>
               )}
             </Tarjeta>
+            )}
 
             {/*
               «Recomendaciones» — antes «Qué evitar» (R58).

@@ -579,6 +579,31 @@ export async function registerRegistroDieteticoRoutes(app: FastifyInstance): Pro
    *
    * Sin registro, `filas: []` con 200. No es un error que el paciente no
    * tenga consumo usual todavia; es el caso normal del primer plan.
+   *
+   * ── Dos motivos por los que esto no se disparaba — R59 ──────────────
+   *
+   * La precarga llevaba tiempo escrita y en un caso real no rellenaba nada.
+   * No era una, eran DOS causas, y las dos estaban aqui:
+   *
+   * 1. **Acotaba por quien hizo la consulta, no por de quien es el paciente.**
+   *    El filtro decia `con.profesional_id = $3`. En este mismo archivo,
+   *    `cargarConsulta` acota por `p.nutricionista_id`, igual que
+   *    `pacienteVisible` y el resto del sistema. La consecuencia es la que
+   *    se vio: una nutricionista que SI puede abrir al paciente —porque esta
+   *    asignada a el— no veia su consumo usual si la consulta la habia
+   *    atendido una companera. Dos reglas de alcance distintas para el mismo
+   *    paciente, y la rara era esta.
+   *
+   * 2. **La consulta mas reciente puede tener el consumo usual VACIO.** La
+   *    fila se crea en cuanto alguien abre y guarda la pestana dietetica,
+   *    aunque no escriba nada. Esa fila vacia ganaba el `limit 1` y tapaba a
+   *    la consulta anterior, que era la que si tenia el texto. El filtro de
+   *    «franja con texto» estaba DESPUES de elegir la consulta, asi que
+   *    llegaba tarde: ya se habia descartado la buena.
+   *
+   * Ahora el `exists` entra en la seleccion: se elige la consulta mas
+   * reciente **que de verdad tenga algo escrito**. Lo que devuelve esta ruta
+   * sigue siendo lo mismo —texto tal cual— y el cliente no cambia.
    */
   app.get<{ Params: { id: string } }>(
     '/api/pacientes/:id/consumo-usual-reciente',
@@ -595,10 +620,19 @@ export async function registerRegistroDieteticoRoutes(app: FastifyInstance): Pro
                 to_char(con.fecha_consulta,'YYYY-MM-DD') as fecha
            from registro_dietetico rd
            join consulta con on con.id = rd.consulta_id
+           join paciente p   on p.id = con.paciente_id
           where rd.clinica_id = $1
             and con.paciente_id = $2
             and rd.tipo = 'consumo_usual'
-            and ($3::uuid is null or con.profesional_id = $3)
+            -- Por de quien es el paciente, como en el resto del sistema.
+            and ($3::uuid is null or p.nutricionista_id = $3)
+            -- Y que la consulta elegida tenga algo escrito: si no, una fila
+            -- vacia mas reciente tapa a la anterior, que es la que sirve.
+            and exists (
+                  select 1
+                    from jsonb_array_elements(coalesce(rd.filas, '[]'::jsonb)) f
+                   where btrim(coalesce(f->>'alimentos_consumidos', '')) <> ''
+                )
           order by con.numero_consulta desc
           limit 1`,
         [tenantId, id, alcance.restringirA],
