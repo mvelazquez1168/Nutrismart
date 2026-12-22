@@ -32,6 +32,7 @@ const r = (p: string) => fileURLToPath(new URL(p, import.meta.url))
  *   api/valoracion          la ultima medicion antropometrica
  *   api/pacientes           el alta y la edicion de paciente escriben
  *   api/clinico             de ahi sale la lista de medicacion
+ *   api/client              el cliente entero, para Monitoreo (ver abajo)
  *   contexts/CambiosSinGuardar  usa el router, y el arnes no lo tiene
  *
  * Los dos niveles de `../` NO son una duplicacion: `api/registroDietetico` y
@@ -77,6 +78,20 @@ export default defineConfig({
         find: /^\.\.\/\.\.\/contexts\/CambiosSinGuardar$/,
         replacement: r('./verificacion/stub-cambios.tsx'),
       },
+      /*
+       * `api/client` entero, solo para el arnes de Monitoreo.
+       *
+       * Los demas arneses sustituyen el MODULO de cada recurso; aqui se
+       * sustituye el cliente porque lo que se prueba es una pantalla que
+       * decide que ensenar segun lo que conteste el servidor, y hacen falta
+       * varias respuestas distintas para la misma pantalla.
+       *
+       * Con uno y con dos niveles de `../`: lo importan tanto `pages/` como
+       * `components/rpm/`, y Vite resuelve el alias contra el especificador
+       * tal como se escribio.
+       */
+      { find: /^\.\.\/api\/client$/, replacement: r('./verificacion/stub-client-rpm.ts') },
+      { find: /^\.\.\/\.\.\/api\/client$/, replacement: r('./verificacion/stub-client-rpm.ts') },
     ],
   },
   build: { outDir: r('./verificacion/dist'), emptyOutDir: true },

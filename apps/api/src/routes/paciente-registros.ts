@@ -709,7 +709,7 @@ export async function registerPacienteRegistrosRoutes(app: FastifyInstance): Pro
       const n = Number(request.query.dias)
       const dias = Number.isInteger(n) && n >= 1 && n <= 90 ? n : 14
 
-      const [comidas, metricas] = await Promise.all([
+      const [comidas, metricas, bienestar] = await Promise.all([
         pool.query(
           `select rc.fecha::text as fecha, rc.tipo_comida::text as tipo_comida, rc.descripcion,
                   rc.kcal, rc.proteina_g, rc.cho_g, rc.grasa_g
@@ -726,6 +726,27 @@ export async function registerPacienteRegistrosRoutes(app: FastifyInstance): Pro
             where paciente_id = $1 and clinica_id = $2 and activo = true
               and medido_en >= now() - ($3::int || ' days')::interval
             order by medido_en desc`,
+          [id, tenantId, dias],
+        ),
+        /*
+         * El parte de bienestar, con su nota — R59.
+         *
+         * Esta pantalla es la que la nutricionista abre para preparar la
+         * consulta, y ahí faltaba justo lo que el paciente escribe con sus
+         * palabras. Entra por el endpoint que ya existe y bajo el MISMO
+         * alcance que se comprobó arriba: no se añade ninguna vía nueva por
+         * la que un profesional ajeno pueda llegar a esto.
+         *
+         * Ascendente, como el de Monitoreo: quien lo pinta se encarga del
+         * orden de lectura, y así los dos reciben lo mismo.
+         */
+        pool.query(
+          `select to_char(fecha,'YYYY-MM-DD') as fecha, estado, sintomas, nota,
+                  to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as actualizado_en
+             from registro_bienestar
+            where paciente_id = $1 and clinica_id = $2 and activo = true
+              and fecha >= (now() at time zone 'America/Costa_Rica')::date - ($3::int - 1)
+            order by fecha, id`,
           [id, tenantId, dias],
         ),
       ])
@@ -749,6 +770,13 @@ export async function registerPacienteRegistrosRoutes(app: FastifyInstance): Pro
           unidad: r['unidad'],
           nota: r['nota'],
           medidoEn: r['medido_en'],
+        })),
+        bienestar: bienestar.rows.map((b) => ({
+          fecha: b['fecha'],
+          estado: Number(b['estado']),
+          sintomas: (b['sintomas'] ?? []) as string[],
+          nota: b['nota'],
+          actualizadoEn: b['actualizado_en'],
         })),
       })
     },
