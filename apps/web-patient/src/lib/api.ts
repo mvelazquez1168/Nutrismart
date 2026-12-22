@@ -452,6 +452,52 @@ export interface Progreso {
     unidad: string
     medidoEn: string
   }[]
+  /**
+   * Las metas publicadas — R59.
+   *
+   * `meta` (arriba) se queda como estaba: es la meta de peso que esta
+   * pantalla ya leía. Lo nuevo va aparte para que la tarjeta vieja no cambie
+   * de forma el día del despliegue.
+   *
+   * Solo llega lo publicado. Un borrador de una consulta sin finalizar no
+   * está aquí: todavía no es una meta.
+   */
+  metas: {
+    cuantitativas: MetaCuantitativaPaciente[]
+    cualitativas: MetaCualitativaPaciente[]
+  }
+}
+
+export interface MetaCuantitativaPaciente {
+  id: string
+  metrica: string
+  etiqueta: string
+  unidad: string
+  /** «En consulta» o «en casa»: no son datos comparables y se dice. */
+  fuente: 'consulta' | 'casa'
+  direccion: 'bajar' | 'subir' | 'mantener'
+  valorObjetivo: number
+  valorPartida: number | null
+  fechaObjetivo: string | null
+  nota: string | null
+  avance: {
+    actual: number | null
+    fechaActual: string | null
+    /** De 0 a 100. null = no se puede calcular todavía. */
+    porcentaje: number | null
+    restante: number | null
+    alcanzada: boolean
+  }
+}
+
+export interface MetaCualitativaPaciente {
+  id: string
+  nombre: string
+  descripcion: string | null
+  /** Las calificaciones que le puso su nutricionista, por consulta. */
+  serie: { fecha: string; valor: number }[]
+  ultima: number | null
+  tendencia: 'mejorando' | 'estable' | 'bajando' | null
 }
 
 export interface Tarea {

@@ -495,6 +495,84 @@ export async function registerConclusionRoutes(app: FastifyInstance): Promise<vo
           ],
         )
 
+        /*
+         * La meta de peso de Prescripción ES la meta de peso de «Metas» — R59.
+         *
+         * Los campos de esta pantalla no se movieron: siguen donde estaban y
+         * se escriben igual. Lo que cambia es que ahora, además, escriben la
+         * fila de `meta_paciente`, que es la que manda desde R59.
+         *
+         * Por qué así y no al revés —que «Metas» escribiera la columna—: este
+         * es el camino que la nutricionista ya usa todos los días, y el que
+         * no se puede olvidar de actualizar. Haciéndolo aquí, es imposible
+         * acabar con dos metas de peso que se contradigan.
+         *
+         * Va DENTRO de la transacción: o se guardan las dos o ninguna.
+         *
+         * Vaciar el campo CIERRA la meta en vez de borrarla. Quitar una meta
+         * de peso es una decisión clínica y queda en el histórico, igual que
+         * todo lo demás.
+         */
+        if (pesoObjetivo !== null) {
+          // La partida: la medición de esta consulta, o la última anterior.
+          const { rows: pesoFilas } = await cliente.query<{ peso: string | null }>(
+            `select ma.peso_kg::text as peso
+               from medicion_antropometrica ma
+              where ma.paciente_id = $1 and ma.clinica_id = $2 and ma.peso_kg is not null
+                and ma.fecha_medicion <= coalesce(
+                      (select fecha_consulta from consulta where id = $3), current_date)
+              order by ma.fecha_medicion desc
+              limit 1`,
+            [request.params.id, tenantId, consulta.id],
+          )
+          const partida = pesoFilas[0]?.peso === undefined ? null : Number(pesoFilas[0].peso)
+
+          await cliente.query(
+            `insert into meta_paciente (
+               clinica_id, paciente_id, profesional_id, consulta_id,
+               metrica, direccion, valor_objetivo, valor_partida, fecha_objetivo, estado)
+             values ($1,$2,$3,$4,'peso',$5::meta_direccion,$6,$7,$8::date,
+                     case when (select estado from consulta where id = $4) = 'finalizada'
+                          then 'activa'::meta_estado else 'borrador'::meta_estado end)
+             on conflict (paciente_id, metrica) where estado in ('borrador','activa')
+             do update set
+               direccion = excluded.direccion,
+               valor_objetivo = excluded.valor_objetivo,
+               fecha_objetivo = excluded.fecha_objetivo,
+               profesional_id = excluded.profesional_id,
+               consulta_id = excluded.consulta_id,
+               valor_partida = coalesce(meta_paciente.valor_partida, excluded.valor_partida),
+               estado = case when meta_paciente.estado = 'activa'
+                             then 'activa'::meta_estado else excluded.estado end,
+               updated_at = now()`,
+            [
+              tenantId,
+              request.params.id,
+              alcance.profesionalId,
+              consulta.id,
+              // La dirección se deduce de la partida, que es lo único que hay
+              // en esta pantalla: aquí no se pide, y pedirla obligaría a
+              // rediseñar un formulario que el encargo dice no mover.
+              partida === null || pesoObjetivo < partida
+                ? 'bajar'
+                : pesoObjetivo > partida
+                  ? 'subir'
+                  : 'mantener',
+              pesoObjetivo,
+              partida,
+              fechaObjetivoPeso,
+            ],
+          )
+        } else {
+          await cliente.query(
+            `update meta_paciente
+                set estado = 'cerrada', cerrada_en = now(), updated_at = now()
+              where paciente_id = $1 and clinica_id = $2
+                and metrica = 'peso' and estado in ('borrador','activa')`,
+            [request.params.id, tenantId],
+          )
+        }
+
         // Escribir la conclusión ES completar su sección, igual que en
         // antropometría, historial y dietético.
         await cliente.query(

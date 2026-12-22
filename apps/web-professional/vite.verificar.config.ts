@@ -55,6 +55,8 @@ export default defineConfig({
         find: /^\.\.\/\.\.\/api\/valoracion$/,
         replacement: r('./verificacion/stub-valoracion.ts'),
       },
+      // R59: la pestaña «Metas» no abre sin API.
+      { find: /^\.\.\/\.\.\/api\/metas$/, replacement: r('./verificacion/stub-metas.ts') },
     ],
   },
   build: { outDir: r('./verificacion/dist'), emptyOutDir: true },

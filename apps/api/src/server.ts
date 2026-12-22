@@ -44,6 +44,8 @@ import { registerAguaRoutes } from './routes/gamificacion/agua.js'
 import { registerRecursosRoutes } from './routes/recursos.js'
 import { registerBienestarRoutes } from './routes/bienestar.js'
 import { registerRpmRoutes } from './routes/rpm.js'
+// R59: metas cuantitativas y cualitativas del paciente.
+import { registerMetasRoutes } from './routes/metas.js'
 import { registerAlertasRoutes } from './routes/alertas.js'
 import { registerEquipoRoutes } from './routes/equipo.js'
 import { registerEstadisticasRoutes } from './routes/estadisticas.js'
@@ -190,6 +192,7 @@ async function start(): Promise<void> {
     await registerRecursosRoutes(app)
     await registerBienestarRoutes(app)
     await registerRpmRoutes(app)
+    await registerMetasRoutes(app)
     await registerAlertasRoutes(app)
     await registerEquipoRoutes(app)
     await registerEstadisticasRoutes(app)

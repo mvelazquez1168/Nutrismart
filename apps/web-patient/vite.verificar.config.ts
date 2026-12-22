@@ -23,6 +23,23 @@ const r = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 export default defineConfig({
   root: r('./verificacion'),
   plugins: [react()],
+  /*
+   * El arnés de «Hacia tus metas» SÍ sustituye módulos — R59.
+   *
+   * El del avatar no necesitaba ninguno: se dibuja entero en el navegador.
+   * «Mi progreso», en cambio, pide a la API y pasa por Keycloak, y nada de
+   * eso existe en una página suelta. Lo que se mide es lo que pinta con una
+   * respuesta dada, así que la respuesta la da el stub.
+   *
+   * Los alias NO afectan al arnés del avatar: aquellos módulos no importan
+   * `lib/api` ni `lib/keycloak`.
+   */
+  resolve: {
+    alias: [
+      { find: /^\.\.\/lib\/api$/, replacement: r('./verificacion/stub-api-metas.ts') },
+      { find: /^\.\.\/lib\/keycloak$/, replacement: r('./verificacion/stub-keycloak.ts') },
+    ],
+  },
   build: { outDir: r('./verificacion/dist'), emptyOutDir: true },
   // El .env vive en la raiz del repo, igual que en vite.config.ts.
   envDir: r('../..'),

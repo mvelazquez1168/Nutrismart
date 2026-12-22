@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom'
 import { ApiError, getProgreso, type Progreso as Datos } from '../lib/api'
 import { entrar, initKeycloak } from '../lib/keycloak'
 import { NavBar } from '../components/NavBar'
+import { MisMetas } from '../components/progreso/MisMetas'
 
 const METRICA: Record<string, string> = {
   presion_arterial: 'Presión arterial',
@@ -215,7 +216,16 @@ export function Progreso() {
 
         {datos && (
           <>
-            {a ? (
+            {/*
+              La tarjeta de peso de siempre solo si NO hay meta de peso en el
+              modelo nuevo — R59.
+
+              Si la hay, «Hacia tus metas» la pinta con su barra y su avance,
+              y dejar las dos sería enseñar la misma meta dos veces, calculada
+              de dos maneras. El cálculo que manda es el del modelo nuevo, que
+              es el mismo que ve la nutricionista.
+            */}
+            {datos.metas.cuantitativas.some((m) => m.metrica === 'peso') ? null : a ? (
               <Tarjeta titulo="Hacia tu meta">
                 <div className="flex items-baseline justify-between">
                   <p className="text-3xl font-bold text-ink">
@@ -268,6 +278,12 @@ export function Progreso() {
                 </p>
               </Tarjeta>
             )}
+
+            {/* Todas las metas publicadas, medibles y cualitativas — R59. */}
+            <MisMetas
+              cuantitativas={datos.metas.cuantitativas}
+              cualitativas={datos.metas.cualitativas}
+            />
 
             <Tarjeta titulo="Cómo ha ido tu peso">
               {datos.pesoEnConsulta.length + datos.pesoEnCasa.length === 0 ? (

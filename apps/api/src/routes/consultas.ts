@@ -318,7 +318,38 @@ export async function registerConsultasRoutes(app: FastifyInstance): Promise<voi
          returning ${CAMPOS.replace(/c\./g, '')}`,
         [fila['id']],
       )
-      return reply.send(aConsulta(rows[0] as Record<string, unknown>))
+
+      /*
+       * Finalizar PUBLICA las metas de esta consulta — R59.
+       *
+       * Una meta escrita en una consulta a medias no es una meta: es un
+       * borrador que la nutricionista todavía puede cambiar. Al cerrar la
+       * consulta pasa a `activa` y entonces —y solo entonces— la ve el
+       * paciente. Es el mismo criterio que ya sigue el plan, que solo viaja
+       * desde consultas finalizadas.
+       *
+       * Va DESPUÉS del update de la consulta y no en la misma sentencia a
+       * propósito: si esto fallara, la consulta ya está finalizada, que es lo
+       * que el profesional pidió. Una meta sin publicar se arregla volviendo
+       * a entrar; una consulta que no se cierra, no.
+       */
+      const { rowCount: publicadas } = await pool.query(
+        `update meta_paciente set estado = 'activa', updated_at = now()
+          where consulta_id = $1 and estado = 'borrador'`,
+        [fila['id']],
+      )
+      if ((publicadas ?? 0) > 0) {
+        request.log.info(
+          { consultaId: fila['id'], metas: publicadas },
+          'metas publicadas al finalizar la consulta',
+        )
+      }
+
+      return reply.send({
+        ...aConsulta(rows[0] as Record<string, unknown>),
+        // Para que la app profesional pueda decir «se publicaron N metas».
+        metasPublicadas: publicadas ?? 0,
+      })
     },
   )
 }

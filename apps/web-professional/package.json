@@ -12,7 +12,8 @@
     "verificar:calculadora": "node verificacion/verificar-calculadora.mjs",
     "verificar:precarga": "tsx verificacion/verificar-precarga-menu.ts",
     "verificar:plan": "node verificacion/verificar-plan-editor.mjs",
-    "verificar:lab2": "node verificacion/verificar-lab2.mjs"
+    "verificar:lab2": "node verificacion/verificar-lab2.mjs",
+    "verificar:metas-pro": "node verificacion/verificar-metas-pro.mjs"
   },
   "dependencies": {
     "@nutrismart/design-system": "*",
@@ -26,6 +27,7 @@
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "playwright": "^1.63.0",
     "postcss": "^8.4.49",
     "postcss-import": "^16.1.0",
     "tailwindcss": "^3.4.17",
