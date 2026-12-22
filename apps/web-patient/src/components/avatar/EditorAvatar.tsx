@@ -35,6 +35,7 @@ import {
   COLORES_ROPA,
   MASCARILLAS,
   PIELES,
+  admiteColorCabello,
   avatarAleatorio,
   type ConfigPeeps,
 } from './peeps'
@@ -56,7 +57,22 @@ const CATEGORIAS: Categoria[] = [
   { clave: 'cabeza', etiqueta: 'Cabello', opciones: CABEZAS, opcional: false, color: false },
   { clave: 'cara', etiqueta: 'Expresión', opciones: CARAS, opcional: false, color: false },
   { clave: 'piel', etiqueta: 'Piel', opciones: PIELES, opcional: false, color: true },
-  { clave: 'colorCabello', etiqueta: 'Color de cabello', opciones: COLORES_CABELLO, opcional: false, color: true },
+  /*
+   * «Tono del cabello» y no «Color de cabello» — R59.
+   *
+   * El nombre viejo prometía lo que el dibujo no da: Open Peeps no tiene
+   * color de cabello, tiene un tono de contraste que solo usan 10 de los
+   * 48 peinados (ver `CABEZAS_CON_COLOR`). «Tono» dice lo que hace sin
+   * prometer de más, y la categoría avisa cuando el peinado elegido no lo
+   * admite en vez de ofrecer diez círculos que no cambian nada.
+   */
+  {
+    clave: 'colorCabello',
+    etiqueta: 'Tono del cabello',
+    opciones: COLORES_CABELLO,
+    opcional: false,
+    color: true,
+  },
   { clave: 'barba', etiqueta: 'Barba', opciones: BARBAS, opcional: true, color: false },
   { clave: 'accesorio', etiqueta: 'Lentes', opciones: ACCESORIOS, opcional: true, color: false },
   { clave: 'mascarilla', etiqueta: 'Mascarilla', opciones: MASCARILLAS, opcional: true, color: false },
@@ -210,6 +226,30 @@ export function EditorAvatar({
         </div>
       </div>
 
+      {/*
+        El aviso de que este peinado no se tiñe — R59.
+
+        Va ARRIBA de las muestras, no debajo: el paciente toca un color y
+        mira el avatar; si el aviso quedara al pie, lo leería después de
+        haber decidido que la aplicación está rota.
+
+        Las muestras NO se desactivan, solo se atenúan. Lo elegido se
+        guarda igual, así que cambiar luego a un peinado que sí lo use
+        aplica el tono que ya se había escogido. Bloquearlas obligaría a
+        volver aquí después, que es trabajo que el aviso ya evita.
+      */}
+      {cat.clave === 'colorCabello' && !admiteColorCabello(config.cabeza) && (
+        <p
+          role="status"
+          className="rounded-md border border-border bg-surface-2 px-3 py-2 text-xs text-muted"
+        >
+          <span aria-hidden="true">ⓘ </span>
+          Este peinado se dibuja con un color fijo, así que el tono no lo cambia. Los peinados
+          que sí se tiñen llevan un punto en la pestaña <strong>Cabello</strong>. Tu elección se
+          guarda y se aplica si cambias a uno de ellos.
+        </p>
+      )}
+
       {/* Opciones de la categoría elegida. */}
       {cat.color ? (
         <div className="flex flex-wrap gap-2" role="group" aria-label={cat.etiqueta}>
@@ -223,6 +263,10 @@ export function EditorAvatar({
               title={o.e}
               className={`h-11 w-11 rounded-pill border-2 ${
                 valorActual === o.v ? 'border-primary' : 'border-border'
+              } ${
+                cat.clave === 'colorCabello' && !admiteColorCabello(config.cabeza)
+                  ? 'opacity-40'
+                  : ''
               }`}
               style={{ backgroundColor: `#${o.v}` }}
             />
@@ -257,15 +301,26 @@ export function EditorAvatar({
           )}
           {cat.opciones.map((o) => {
             const svg = miniaturas[o.v]
+            /*
+             * El punto de «este se tiñe» — R59.
+             *
+             * Solo en la pestaña Cabello. Es la mitad honesta del aviso de
+             * arriba: decir «este peinado no admite tono» sin enseñar
+             * cuáles sí deja al paciente probando los 48 de uno en uno.
+             *
+             * Va como punto y además en el `aria-label`, porque un punto de
+             * color no lo lee nadie con la pantalla apagada.
+             */
+            const seTine = cat.clave === 'cabeza' && admiteColorCabello(o.v)
             return (
               <button
                 key={o.v}
                 type="button"
                 onClick={() => setConfig((c) => conPieza(c, cat.clave, o.v))}
                 aria-pressed={valorActual === o.v}
-                aria-label={o.e}
-                title={o.e}
-                className={`aspect-square overflow-hidden rounded-md border-2 ${
+                aria-label={seTine ? `${o.e} · admite tono de cabello` : o.e}
+                title={seTine ? `${o.e} · admite tono de cabello` : o.e}
+                className={`relative aspect-square overflow-hidden rounded-md border-2 ${
                   valorActual === o.v ? 'border-primary bg-primary-tint' : 'border-border bg-surface'
                 }`}
               >
@@ -279,10 +334,28 @@ export function EditorAvatar({
                   // Mientras se dibuja su tanda. No es un error.
                   <span className="block h-full w-full animate-pulse bg-surface-2" />
                 )}
+                {seTine && (
+                  <span
+                    aria-hidden="true"
+                    data-tine="1"
+                    className="absolute right-1 top-1 h-2 w-2 rounded-pill bg-primary ring-2 ring-surface"
+                  />
+                )}
               </button>
             )
           })}
         </div>
+      )}
+
+      {/* La leyenda del punto, solo donde el punto existe. */}
+      {cat.clave === 'cabeza' && (
+        <p className="text-xs text-muted">
+          <span
+            aria-hidden="true"
+            className="mr-1 inline-block h-2 w-2 rounded-pill bg-primary align-middle"
+          />
+          Los peinados marcados se pueden teñir desde <strong>Tono del cabello</strong>.
+        </p>
       )}
 
       {error && (

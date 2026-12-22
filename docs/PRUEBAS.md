@@ -6638,3 +6638,128 @@ Los dos volvieron a verde al restaurar.
 - `tsc --noEmit` y `vite build` de **las dos apps**: limpios.
 - `verificacion/arnes-vite.mjs`: el levantador de Vite, ahora en un solo sitio para
   los arneses nuevos. Los tres viejos no se tocan.
+# R59 · «Color de cabello» del avatar: la causa real
+
+## La causa, en dos líneas
+
+**No es el iPad, ni el `#`, ni el nombre de la opción: Open Peeps no tiene color
+de cabello.** El editor mapeaba «Color de cabello» a `headContrastColor`, que es un
+color de **acento** usado por **10 de las 48 cabezas**; las otras 38 dibujan el pelo
+con un `fill` fijo, y la cabeza de fábrica (`short1`) es una de ellas.
+
+## Cómo se comprobó
+
+Ejecutando la librería, no leyéndola: se dibuja cada una de las 48 cabezas dos
+veces con colores opuestos (`2c1b18` y `ecdcbf`) y se comparan los dos SVG. Con 38
+de ellas salen **idénticos byte a byte**.
+
+Las **10 que sí reaccionan**: `bangs`, `cornrows`, `grayBun`, `grayMedium`,
+`grayShort`, `mediumBangs2`, `mohawk`, `mohawk2`, `noHair3`, `short4`.
+
+Las tres hipótesis del reporte quedan **descartadas**, y conviene dejarlo escrito:
+
+- **El formato del color está bien.** El esquema de `@dicebear/open-peeps` exige
+  hex de 6 dígitos **sin `#`** (`^(transparent|[a-fA-F0-9]{6})$`) y los 10 valores
+  de `COLORES_CABELLO` son **exactamente** los del `default` del esquema.
+- **El nombre de la opción está bien.** `headContrastColor` existe y es la única
+  opción de color de cabeza que expone el estilo.
+- **Sí es verdad que ciertos estilos no usan la opción** — pero no «ciertos»: son
+  **38 de 48**, incluido el de fábrica. Por eso lo que se veía era «no hace nada».
+
+El informe llegó desde un iPad, pero **se reproduce en cualquier navegador**.
+
+## Qué se hizo
+
+El encargo lo previó: *«si algún estilo no admite color por limitación de la
+librería, que el editor lo indique en vez de parecer roto»*. Aquí no es «algún»,
+así que avisarlo tenía que ser visible:
+
+1. **La categoría pasa a llamarse «Tono del cabello».** El nombre viejo prometía
+   lo que el dibujo no da.
+2. **Los peinados que se tiñen llevan un punto** en la rejilla de «Cabello», con su
+   leyenda — y también dicho en el `aria-label`, porque un punto de color no lo lee
+   nadie con la pantalla apagada.
+3. **Cuando el peinado puesto no se tiñe**, la categoría avisa **arriba** de las
+   muestras y las atenúa. Arriba y no debajo: el paciente toca un color y mira el
+   avatar; al pie, leería el aviso después de concluir que la aplicación está rota.
+4. **Las muestras no se desactivan, solo se atenúan.** Lo elegido se guarda, así que
+   cambiar luego a un peinado que sí lo use aplica el tono ya escogido. Bloquearlas
+   obligaría a volver, que es trabajo que el aviso ya evita.
+
+**La barba** (`facialHair`) tampoco recibe color en Open Peeps —no existe
+`facialHairColor`— pero **no es una categoría de color en el editor**, así que no
+se percibe como fallo. **No se toca**; queda dicho aquí.
+
+## El resto de categorías: revisadas y correctas
+
+Verificadas contra el esquema de la librería y con el recorrido *elegir → ver →
+guardar → recargar*:
+
+| Categoría | Opción de la librería | Estado |
+|---|---|---|
+| Piel | `skinColor` | **Funciona siempre** (la usa el cuerpo principal) |
+| Color de ropa | `clothingColor` | **Funciona siempre** |
+| Cabello / Expresión / Barba / Lentes / Mascarilla | enums `head`/`face`/`facialHair`/`accessories`/`mask` | **Coinciden exactamente** (48/30/16/8/2) |
+| Tono del cabello | `headContrastColor` | **El caso de este arreglo** |
+
+**La única rota era «Color de cabello».**
+
+## Por qué el arnés anterior no lo cazó
+
+Dos huecos, y los dos importan:
+
+1. `verificar-avatar.mjs` toca **cuatro** categorías —Cabello, Expresión, Lentes y
+   Color de ropa— y **«Color de cabello» no está entre ellas**. La única categoría
+   de color que no se probaba era justo la rota.
+2. Su aserción sobre la vista previa mide la **longitud** del HTML (`> 500`), no
+   que haya **cambiado**. Un avatar que ignora por completo lo que se pulsa pasa
+   esa prueba.
+
+## `verificar:avatar-categorias` — la verificación nueva
+
+```
+npm run verificar:avatar-categorias -w @nutrismart/web-patient
+```
+
+**108 comprobaciones, todas verdes**, en **WebKit (iPad 820×1180 e iPhone 390×844)
+y Chromium**, con `hasTouch`. Cinco bloques:
+
+1. **La lista escrita coincide con la librería.** `CABEZAS_CON_COLOR` se vuelve a
+   derivar **dentro de la página**, dibujando las 48 cabezas con dos colores, y la
+   prueba **falla si no coinciden**. Si una actualización de DiceBear mueve la
+   lista, se entera la prueba y no el paciente. Y se exige que no sean «todas ni
+   ninguna»: una lista vacía o completa pasaría una comparación ingenua.
+2. **Elegir cambia el dibujo, en las ocho categorías.** Se compara el SVG de la
+   vista previa antes y después, y se pulsa siempre una opción **que no esté ya
+   puesta** — pulsar la elegida no cambia nada y la prueba lo leería como el
+   defecto que busca.
+3. **Con un peinado que sí se tiñe**, el aviso desaparece y el tono **sí** cambia
+   el dibujo.
+4. **El punto** marca exactamente 10 peinados, y va también en el nombre.
+5. **Guardar y recargar** tras tocar **las ocho** categorías: las ocho claves
+   quedan guardadas y tras una recarga de verdad vuelve el **mismo dibujo**.
+
+### El caso «no aplica» está declarado, no escondido
+
+Cuando el peinado puesto no se tiñe, la prueba exige **que el editor lo diga**; y
+solo entonces acepta que el dibujo no cambie. Si el editor no avisara, exigiría que
+el dibujo cambiara. Es decir: **o se tiñe, o se avisa.** No hay tercera salida.
+
+### Se comprobó que falla sin el arreglo
+
+Simulando el defecto —que `admiteColorCabello` devuelva `true` para todos, que es
+lo que el editor afirmaba antes— saltan **8 fallos**, dos por cada combinación de
+motor y pantalla:
+
+```
+✗ «Tono del cabello»: sin aviso, el tono TIENE que cambiar el dibujo
+✗ hay 48 peinados marcados con el punto, y se esperaban 10
+```
+
+## Lo demás
+
+- `verificar:avatar`, el arnés de R58, **sigue verde**: nada de esto rompió lo que
+  ya se comprobaba.
+- `tsc --noEmit` y `vite build` de la app del paciente: limpios.
+- **Sin API, sin migraciones y sin tocar datos guardados**: lo que cada paciente
+  eligió sigue igual, incluido el tono, que se guarda aunque su peinado no lo use.
