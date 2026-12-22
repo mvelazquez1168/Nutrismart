@@ -28,7 +28,9 @@ import {
   PIELES,
   COLORES_CABELLO,
   COLORES_ROPA,
+  CABEZAS_CON_COLOR,
   CONFIG_POR_DEFECTO,
+  admiteColorCabello,
   avatarAleatorio,
   avatarDeSemilla,
   configSegura,
@@ -54,6 +56,10 @@ Object.assign(window as unknown as Record<string, unknown>, {
     COLORES_ROPA,
     CONFIG_POR_DEFECTO, avatarAleatorio, avatarDeSemilla, configSegura, opcionesDiceBear, semillaDe,
     cargarDibujante,
+    // R59: la lista de peinados que admiten tono, para que la prueba la
+    // contraste contra la librería en vez de repetirla escrita.
+    CABEZAS_CON_COLOR: [...CABEZAS_CON_COLOR],
+    admiteColorCabello,
   },
 })
 
