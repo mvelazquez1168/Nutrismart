@@ -6440,3 +6440,201 @@ En WebKit a 390 px, el `input[type=time]` de la columna «Hora» **recorta su
 propio valor**: con `06:30` guardado se lee `06:3`. Es la misma familia de
 fallos que los traslapes de campos reportados en el iPad, y **no se toca aquí**:
 va en la rama de formularios, que es la que lleva la regla compartida de campos.
+# R59 · Etiquetas de una palabra y campos que no se montan unos sobre otros
+
+Dos encargos en una rebanada porque tocan lo mismo: formularios de la app
+profesional, verificados con el mismo arnés.
+
+## Parte A · Cada alergia es una palabra, no una frase
+
+### El defecto
+
+En «Alergias e intolerancias», escribir o pegar `Ajo Cebolla Gluten Picante
+Pimienta` dejaba **una** etiqueta con las cinco palabras.
+
+### Qué se cambió
+
+`ChipsInput` gana el modo `unaPalabra`, que **solo** usa Alergias:
+
+- Separan el **espacio, la coma, el punto y coma y el salto de línea** (`/[\s,;]+/`,
+  que incluye además tabulador y espacio duro).
+- **Pegar** crea tantas etiquetas como palabras, la última incluida.
+- Repetidas sin mayúsculas **ni acentos** (`normalize('NFD')` + `\p{Mn}`): «Ají»,
+  «aji», «AJÍ» y «ají» son una sola. Se agregan **en bloque**, porque comparar una
+  a una contra la prop dejaría entrar «Ajo Ajo» dos veces.
+- **Diagnósticos NO lleva el modo** y conserva su comparación de siempre:
+  «Diabetes tipo 2» sigue siendo una etiqueta de tres palabras.
+
+### El corte vive en `onChange`, no en `onKeyDown`
+
+Es la decisión que hace que esto funcione en el iPad. El teclado en pantalla de
+iOS entrega la escritura como **composición**: el `keydown` llega con
+`key: "Unidentified"` (keyCode 229) y el carácter real solo aparece en el valor
+del campo. Cortando al pulsar la tecla, el campo funcionaba con teclado físico y
+**no hacía nada en la tableta**, que es donde se pasa la consulta.
+
+En `onKeyDown` queda solo lo que no produce carácter: **Enter** y **Retroceso**.
+
+`onPaste` sí tiene manejador propio: un pegado no termina en separador, así que
+por el camino de `onChange` la última palabra se quedaría de borrador y serían
+cuatro etiquetas y un texto suelto.
+
+### Otros campos de etiquetas que existen
+
+**Solo «Diagnósticos»**, en el mismo modal. `ChipsInput` no se usa en ningún otro
+sitio y la app del paciente no tiene campos de etiquetas. No se tocó.
+
+### Los datos ya guardados no se tocan
+
+La regla manda al **añadir**, no al mostrar. Una alergia guardada antes como
+frase —«Penicilina en jarabe»— se sigue viendo entera al reabrir la ficha y se
+quita con su «x» como cualquier otra. Partirla al abrir sería reescribir el
+expediente de alguien sin que nadie lo pidiera. Comprobado (bloque 10).
+
+**Sin cambios de API y sin migraciones.**
+
+## Parte B · Ningún campo se monta sobre otro
+
+### Lo que se midió, y lo que NO se pudo medir
+
+**Hay que decirlo de entrada: el WebKit de Playwright no reproduce el defecto del
+iPad.** Comprobado a mano: un `input[type=date]` dentro de una caja de 120 px mide
+120 px y no se desborda; su ancho intrínseco libre es 152 px (Chromium: 116), pero
+atiende al `width` que se le da. El widget de **iOS Safari** es otro, y Playwright
+no lo trae.
+
+Consecuencia: **el arreglo NO se puede dar por verificado en Safari de iPad.** Lo
+que sí está verificado es que la regla no rompe nada en los dos motores
+disponibles, y que arregla un defecto de la misma familia que **sí** se reproduce.
+
+Los **tres formularios reportados salen limpios** en este WebKit: sin traslapes,
+sin desbordes de columna y sin recortes.
+
+### El defecto que sí se reproduce
+
+En la **tabla dietética**, la columna «Hora» (`input[type=time]` en 96 px)
+**recortaba su propio valor**: con `06:30` guardado se leía `06:3`. Es la otra
+cara del mismo problema — donde iOS no deja encoger el widget y lo monta sobre el
+vecino, el de escritorio sí lo encoge y corta lo que enseña. El dato está y el
+profesional no lo ve, que para una hora de toma de medicación es igual de malo.
+
+Arreglado: columna a `w-28` y **ancho mínimo en el campo** (`min-w-[6.5rem]`). El
+mínimo va en el campo y no en la columna porque `w-28` en un `<th>` es solo una
+sugerencia: la tabla vive en un `overflow-x-auto` con `min-w-full` y el algoritmo
+de tablas comprime las columnas para que quepan.
+
+### La regla compartida
+
+`packages/design-system/formularios.css`, exportado por el paquete e importado por
+el `index.css` de **las dos apps**. Va aparte de `tokens.css` porque aquél es la
+fuente de verdad de **color y forma** (CLAUDE.md) y esto es maquetación.
+
+Lo que hace:
+
+1. `input, select, textarea { min-width: 0 }` — un hijo de rejilla nace con
+   `min-width: auto`, que significa «no me encojas por debajo de mi contenido».
+   Para un widget nativo, que trae su propio ancho, es exactamente lo que lo saca
+   de su columna. `<Campo>` ya ponía `min-w-0` en su **envoltorio**; faltaba en el
+   control, que es donde estaba el problema.
+2. Normaliza el relleno y los márgenes de los pseudo-elementos internos
+   (`::-webkit-datetime-edit`, `::-webkit-date-and-time-value`) y alinea el valor a
+   la izquierda.
+3. **No** le quita la apariencia nativa: `appearance: none` dejaría el campo sin el
+   icono del calendario y, en el escritorio, pulsar sobre el texto ya no abriría el
+   selector. El control sigue siendo un `type=date` de verdad — el arnés lo
+   comprueba— y sigue abriendo el selector nativo del aparato.
+
+### Dos cosas que se probaron, hicieron daño y están escritas en el archivo
+
+Las dos por el mismo motivo, que conviene no volver a pisar: **`input[type='date']`
+es un selector de atributo y pesa lo mismo que una clase — (0,1,1) —, así que le
+GANA a cualquier utilidad de Tailwind, que es (0,1,0).** Una regla de base que gana
+a las utilidades deja de ser una base: pasa a ser un techo que los componentes no
+pueden levantar, y lo hace en silencio.
+
+- **`min-height: 0`** se comía el `min-h-10` de `CLASE_CONTROL`. Los campos de
+  fecha de los tres formularios pasaron de 40 px a 38 y quedaron descuadrados
+  respecto a sus vecinos — justo el defecto contrario del que se venía a arreglar.
+- **`min-width: 0` en el selector de fechas** se comía el `min-w-[6.5rem]` del
+  campo de hora: el `min-width` computado salía `0px` **teniendo la clase puesta**,
+  y el campo seguía recortando. Costó encontrarlo porque la clase estaba, la regla
+  de Tailwind estaba generada, y aun así perdía.
+
+El `min-width: 0` genérico sobre `input, select, textarea` sí es correcto:
+especificidad (0,0,1), hace lo suyo y **cede** ante cualquier utilidad.
+
+### Auditoría de fechas y filas de varias columnas
+
+- **App profesional**: 16 campos de fecha/hora en 13 archivos — `Agenda`,
+  `ModalRegla`, `TablaDietetica`, `FormR24h`, `FormFarmacologia`, `FormConclusion`,
+  `Tendencia`, `SnapshotModal`, `RegistrosPaciente`, `PacienteModal`,
+  `LaboratorioModal`, `CitaModal`. 61 filas de varias columnas, 107 usos de
+  `<Campo>`. **Afectada y corregida: la tabla dietética.** Las demás salen limpias
+  en los dos motores.
+- **App del paciente**: **un** campo de fecha, el selector de «Día» de
+  `Registros.tsx:249`. No está en rejilla: vive en un `flex … justify-between` con
+  su etiqueta, sin `w-full`, así que toma su ancho intrínseco y le sobra sitio. No
+  estaba afectado; recibe igualmente la regla compartida, que solo le añade la
+  capacidad de encogerse si algún día se le aprieta.
+
+## Comprobación
+
+```
+npm run verificar:etiquetas -w @nutrismart/web-professional
+npm run verificar:campos    -w @nutrismart/web-professional
+```
+
+Los dos montan los componentes **reales** con la red sustituida por stubs, en
+**WebKit y Chromium**, con `hasTouch`, en **iPad 1180×820, iPad 820×1180 y celular
+390×844**, con capturas.
+
+**`verificar:etiquetas`** — 10 bloques, verde en los dos motores:
+
+1. Escribir `ajo` + **Espacio**, `cebolla` + **Enter** → dos etiquetas.
+2. **Pegar** `Ajo Cebolla Gluten Picante Pimienta` → **cinco**, la última incluida.
+3. **Separadores mezclados**: `Maní,  Nuez;Camarón\nSoya\t Kiwi` → cinco, sin
+   etiquetas vacías entre dos separadores seguidos.
+4. **Repetidas**: `Ají aji AJÍ ají Piña pina` → **dos**, y gana la primera forma
+   escrita, con su acento.
+5. **Quitar**: retroceso con el campo vacío, la «x», y **«+ Ninguna»**.
+6. **Sin tocar una tecla** — `fill()` pone el valor y dispara `input` sin `keydown`,
+   igual que la composición del teclado táctil de iOS. Es el bloque que fallaría si
+   alguien devolviera la lógica a `onKeyDown`.
+7. **Diagnósticos no cambia**: «Diabetes tipo 2» sigue siendo una etiqueta.
+8. El **texto de ayuda** nombra la regla, el Espacio y conserva el aviso de
+   «Ninguna».
+9. **Guardar**: el formulario manda **cinco** alergias y ninguna lleva un espacio
+   dentro.
+10. **Reabrir**: vuelven las seis guardadas, y la que era **frase se ve entera** y
+    se puede quitar con su «x».
+
+**`verificar:campos`** — **168 comprobaciones** (2 motores × 4 pantallas × 3
+tamaños), verde. Mide **rectángulos**, no clases ni capturas:
+
+- ningún control se monta sobre otro (intersección de cajas, 1 px de tolerancia);
+- ninguno se sale de su columna;
+- la página no se desplaza en horizontal;
+- ninguno **recorta su propio valor** (`scrollWidth` vs `clientWidth`);
+- los campos de fecha **siguen siendo nativos** y miden lo mismo que los controles
+  **de su misma clase**.
+
+> Lo de «de su misma clase» no es un detalle. La primera versión comparaba contra
+> el alto más repetido de la pantalla y daba **falso positivo** en la tabla
+> dietética: el campo de hora lleva la clase `CTRL` (34 px) y las casillas
+> numéricas la clase `NUM` (30 px), más apretada **a propósito**. El campo medía
+> exactamente lo que su clase manda y aun así salía marcado.
+
+### Se comprobó que los arneses fallan sin el arreglo
+
+- **Etiquetas**: revirtiendo `ChipsInput.tsx` a `bacc6eb`, 8 comprobaciones en rojo
+  por motor, con el síntoma exacto del reporte — `dos etiquetas: ["ajo cebolla"]`.
+- **Campos**: antes del arreglo, `RECORTAN SU VALOR: «Hora de Desayuno» (faltan
+  9 px)` en WebKit a 390 px.
+
+Los dos volvieron a verde al restaurar.
+
+### Lo demás
+
+- `tsc --noEmit` y `vite build` de **las dos apps**: limpios.
+- `verificacion/arnes-vite.mjs`: el levantador de Vite, ahora en un solo sitio para
+  los arneses nuevos. Los tres viejos no se tocan.
