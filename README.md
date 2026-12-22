@@ -62,6 +62,8 @@ docker compose -f infra/docker-compose.dev.yml up
 
 ## Documentación
 
+- `docs/DESPLIEGUE.md` — qué commit y qué migraciones corren en producción.
+- `docs/PRUEBAS.md` — el registro de verificación de cada rebanada.
 - `docs/DECISIONES.md` — bitácora de decisiones de arranque.
 - `docs/REUTILIZACION_VETLINE.md` — qué módulos de Vetline adaptar y de dónde.
 - Specs de producto (épicas, historias, diccionarios, sistema de diseño) — en los entregables de diseño del proyecto.
