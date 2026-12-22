@@ -6325,3 +6325,146 @@ Las dos se comprobaron en el worktree de `main` con la **misma** base de datos, 
 `tailwind.config.js` de `web-patient` solo escaneaba `index.html` y `src/`. Las páginas de `verificacion/` montan los componentes reales, y sin escanearlas Tailwind no genera las clases que usan solo ellas: un `hidden` que no existe dejaba a la vista un SVG de trece mil caracteres y el arnés medía un desborde que la aplicación no tiene. Se añadió `./verificacion/**/*.{ts,tsx,html}` al `content`. **No engorda el CSS que se publica**: la entrada de producción sigue siendo `index.html` + `src/`.
 
 Y una clase que nunca había hecho nada: la rejilla del editor llevaba `xs:grid-cols-5`, pero el preset del sistema de diseño no define un breakpoint `xs`. Se quitó y se dejó en cuatro columnas fijas, que a 320 px es lo que deja la miniatura lo bastante grande para distinguir un peinado de otro.
+
+---
+
+# R59 · «Mi plan»: el plan como material, no como ficha clínica
+
+## Lo que faltaba
+
+La pantalla «Plan» del paciente enseñaba calorías, macros, objetivos y acuerdos:
+lo que se **prescribe**. Lo que hace falta para hacer la compra y para sentarse a
+comer —cuántas frutas tocan, qué pinta tiene un desayuno— estaba guardado y **no
+viajaba a su aplicación**.
+
+Dato que conviene no perder de vista: las porciones viven en
+`conclusion_valoracion.datos_calculadora` y el patrón diario en `plan_comida`, y
+**ninguna ruta `/api/paciente/*` las consultaba**. El plan alimentario era
+invisible para quien tiene que seguirlo.
+
+## Qué taxonomía de grupos se usa, y por qué
+
+Hay **dos** y **no coinciden**:
+
+| | `grupo_intercambio` (tabla, migración 048) | `METODOS_DIETA.ADA` (código) |
+|---|---|---|
+| Nombres | `harina`, `azucar`, `proteina_magra`, `lácteo_descremado`… | `Cereales`, `Azúcares`, `Carnes magras`, `Leche descremada`… |
+| Para qué | Calcular el registro dietético del paciente | **Prescribir** las porciones que se guardan |
+| Azúcar | cho 15 · 60 kcal | cho 5 · 20 kcal |
+
+Se usa la **del código**, que es la que la nutricionista prescribe y la que acaba en
+`datos_calculadora`. **La divergencia del azúcar se reporta y no se toca**: es un
+defecto anterior a esta rebanada —la propia migración 048 documenta que el documento
+mandaba 15/60 y el código se quedó en 5/20— y arreglarlo mueve números clínicos de
+pacientes vivos, que no es trabajo de una pantalla nueva.
+
+## Las ilustraciones
+
+**Fluent Emoji de Microsoft, licencia MIT.** Verificada leyendo el `LICENSE` del
+repositorio: permiso sin restricción para uso comercial, con la única condición de
+conservar el aviso de copyright — que es lo que hace
+`public/grupos/CREDITOS.md`.
+
+**Noto Emoji se descartó**: está bajo **SIL OFL 1.1**, que está pensada para
+tipografías y arrastra condiciones que no encajan con SVG sueltos dentro de una
+aplicación, en particular que las obras derivadas no se pueden publicar bajo otra
+licencia. MIT no tiene esa fricción.
+
+**Las de la lámina de ejemplo no se usaron**: licencia desconocida.
+
+Son **diez archivos SVG para once grupos más el genérico**:
+
+- **Las tres leches comparten dibujo a propósito.** Son el mismo alimento con
+  distinta grasa; tres vasos distintos sugerirían que son tres cosas, y el título de
+  la tarjeta ya dice cuál es.
+- **`generico.svg` existe para que nunca falte una imagen.** Si mañana se ofrece otro
+  método de dieta con grupos distintos, la tarjeta sale con un plato con cubiertos en
+  vez de con un hueco. **Comprobado**: el arnés incluye a propósito un grupo que el
+  mapa no conoce.
+- El mapa compara **sin mayúsculas ni acentos**: «Azúcares» llega tal como lo escribió
+  la calculadora, y una tilde de diferencia no puede dejar una tarjeta sin dibujo.
+
+## La nota por grupo: sin migración
+
+`datos_calculadora` es un **documento cerrado** que se lee y se escribe entero
+(migración 042), así que añadir `nota` a cada línea de `listasIntercambio` **no
+necesita migración**. El tope de 300 caracteres lo impone `routes/conclusion.ts`,
+que es el único sitio por el que entra el documento — el `jsonb` no tiene esquema y
+la base no puede imponerlo.
+
+**Sin consejos por defecto.** Si la nutricionista no escribe nada, la clave no se
+guarda y la tarjeta del paciente sale sin nota.
+
+El campo va **debajo** de la tabla de porciones, no como columna: esa tabla es densa,
+cambia de ancho según el método y llega a diez columnas numéricas. Meter un campo de
+texto entre ellas estrecharía lo que hay que leer de un vistazo mientras se calcula,
+que es otro trabajo distinto de escribirle al paciente.
+
+## El interruptor
+
+`mostrar_panel_macros` (migración 068) estaba cableado **solo** al panel de «Qué
+comí». Ahora manda también en las cifras de la pantalla Plan — **en las dos vistas**:
+
+- **Apaga** las kcal, los porcentajes y los gramos. Se oculta la tarjeta entera: una
+  titulada «Cuánto comer» sin ninguna cantidad no dice nada.
+- **No apaga** las porciones ni el menú. Son lo que hay que hacer para comer, y
+  esconderlo dejaría la pantalla sin su motivo de existir.
+
+Por defecto todo se muestra como hoy: mientras el perfil no ha llegado, `modulosDe`
+devuelve todo encendido.
+
+## Comprobación — `verificar:plan-visual`
+
+```
+npm run verificar:plan-visual -w @nutrismart/web-patient
+```
+
+**128 comprobaciones, todas verdes**, en **WebKit y Chromium**, iPhone 390×844 e
+iPad 820×1180, con `hasTouch` y capturas. Monta la **pantalla real** con la API,
+Keycloak y el perfil sustituidos.
+
+Ocho bloques:
+
+1. **Las dos vistas.** «Lo prescrito» va primera y **sin cambios**: quien entre
+   buscando lo de siempre lo encuentra donde estaba.
+2. **Las ilustraciones.** Diez, todas de `/grupos/`, todas con `loading="lazy"`,
+   todas del mismo tamaño, todas `alt=""` —el nombre del grupo está escrito al
+   lado—, y la del grupo desconocido es la genérica.
+3. **Ninguna petición sale del propio origen.** Se interceptan **todas** las
+   peticiones del navegador. Y además se lee cada SVG **por dentro** buscando
+   `href`/`src`/`url(...)` remotos, que es lo que interceptar la red no ve hasta que
+   el navegador los pide.
+4. **Singular y plural.** «1 porción» y nunca «1 porciones»; «1,5 porciones» en
+   plural y con coma decimal; «9 porciones».
+5. **Las notas, solo donde las hay.** Dos grupos con nota, ocho sin.
+6. **El menú** se apila en celular y es tabla de dos columnas en iPad, con **una
+   fila por tiempo con algo escrito** y sin filas vacías.
+7. **Con `mostrar_panel_macros` apagado**: desaparecen las cifras en las dos vistas,
+   y **siguen** las porciones y el menú.
+8. **Sin plan** y **con plan pero sin menú**: mensaje amable, no una pantalla en
+   blanco.
+
+### Cuatro cosas que el arnés enseñó de sí mismo
+
+Vale la pena dejarlas escritas, porque las cuatro eran fallos **de la prueba** y no
+del código, y las cuatro habrían pasado por defectos:
+
+- **`publicDir`**: con `root` en `verificacion/`, Vite buscaba los archivos
+  estáticos en `verificacion/public/`. Las diez ilustraciones daban 404 y el arnés
+  medía una pantalla sin imágenes.
+- **`loading="lazy"`**: la primera versión exigía que las diez estuvieran cargadas al
+  abrir, y marcaba en rojo justo la optimización que se pedía. Ahora comprueba las
+  dos cosas: que las de arriba carguen solas y que **al bajar carguen todas**.
+- **`innerText` devuelve el texto RENDERIZADO**: el rótulo de la franja lleva
+  `uppercase`, así que es «DESAYUNO» y no «Desayuno». Una expresión sensible a
+  mayúsculas decía que la pantalla no se apilaba cuando se apilaba perfectamente.
+- **Las dos formas del menú están en el DOM a la vez** y solo una se ve. Contar sin
+  filtrar por visibilidad daba ocho filas donde hay cuatro.
+
+### Lo demás
+
+- `verificar:avatar` **sigue verde**: los alias nuevos del arnés no se llevaron por
+  delante al vecino.
+- `tsc --noEmit` y `build` de la app del paciente y de la profesional: limpios.
+- Las ilustraciones entran en el bundle (`dist/grupos/`), así que funcionan **sin
+  conexión** una vez cargada la aplicación.

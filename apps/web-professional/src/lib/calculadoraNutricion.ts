@@ -831,6 +831,19 @@ export interface LineaIntercambio {
   /** Nombre del grupo tal como se muestra (ej: «Leche descremada»). */
   grupo: string
   porciones: number
+  /**
+   * Nota corta de la nutricionista para ESE grupo — R59.
+   *
+   * La escribe ella y la lee el paciente en «Mi plan». Es opcional y nace
+   * vacía: **sin consejos por defecto**. Ausente o `null` significa que no
+   * escribió nada, y entonces la tarjeta del paciente sale sin nota — no con
+   * un texto de fábrica que ella no dijo.
+   *
+   * El tope (300 caracteres) lo impone el servidor en `routes/conclusion.ts`,
+   * que es el único sitio por el que entra el documento: `datos_calculadora`
+   * es `jsonb` sin esquema y la base no puede imponerlo.
+   */
+  nota?: string | null
 }
 
 /**
