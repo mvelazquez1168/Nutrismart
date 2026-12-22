@@ -16,7 +16,15 @@ export function getConsumoUsualReciente(): Promise<ConsumoUsualReciente> {
       { tiempoComida: 'merienda_manana', alimentos: 'una fruta de temporada' },
       { tiempoComida: 'almuerzo', alimentos: 'come fuera, pide (casado con pollo)' },
       { tiempoComida: 'merienda_tarde', alimentos: 'galletas con café' },
-      { tiempoComida: 'cena', alimentos: 'sopa ligera' },
+      /*
+       * La cena SIN texto — R59.
+       *
+       * Es la mitad del caso que se reporto y que faltaba aqui: una franja
+       * que el paciente dejo en blanco en el consumo usual. Tiene que
+       * quedarse vacia en el plan y SIN distintivo, no rellenarse con una
+       * cadena vacia ni contarse como precargada.
+       */
+      { tiempoComida: 'cena', alimentos: '' },
       { tiempoComida: 'colacion_nocturna', alimentos: 'un vaso de leche' },
     ],
   })
