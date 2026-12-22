@@ -26,6 +26,18 @@ export const SECCIONES = [
   // escrita en los `secciones_completas` ya guardados—; lo que ve el
   // profesional es «Prescripción» desde la R44.
   { clave: 'conclusion', etiqueta: 'Prescripción' },
+  /*
+   * «Metas», justo después de Prescripción — R59.
+   *
+   * Después y no antes: una meta se fija sabiendo lo que se prescribió, no
+   * al revés. Y es `informativa` —no entra en `secciones_completas` ni en
+   * las exigidas para finalizar— porque una consulta sin metas nuevas es
+   * perfectamente válida: no todas las consultas cambian la meta.
+   *
+   * La clave es nueva, así que no hay `consulta_seccion` guardados que
+   * migrar: nace libre de la restricción que ata a 'bioquim' y 'conclusion'.
+   */
+  { clave: 'metas', etiqueta: 'Metas', informativa: true },
 ] as const
 
 export type Seccion = (typeof SECCIONES)[number]['clave']
@@ -163,8 +175,18 @@ export function marcarSeccion(
   })
 }
 
-export function finalizarConsulta(pacienteId: string, consultaId: string): Promise<Consulta> {
-  return apiPut<Consulta>(`/api/pacientes/${pacienteId}/consultas/${consultaId}/finalizar`, {})
+/**
+ * Finalizar devuelve además cuántas metas se publicaron — R59.
+ *
+ * Es lo que permite decírselo al profesional en el momento. Sin el número,
+ * publicar sería un efecto invisible de pulsar «Finalizar», y lo que el
+ * paciente ve de golpe en su teléfono conviene que no sorprenda a nadie.
+ */
+export function finalizarConsulta(
+  pacienteId: string,
+  consultaId: string,
+): Promise<Consulta & { metasPublicadas?: number }> {
+  return apiPut(`/api/pacientes/${pacienteId}/consultas/${consultaId}/finalizar`, {})
 }
 
 /* ---- Antropometría ---- */

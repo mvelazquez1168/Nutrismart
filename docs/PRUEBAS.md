@@ -7370,3 +7370,228 @@ migración 072 aplicada sobre la base de desarrollo real.
 
 **Variables de entorno nuevas: ninguna.** `RESEND_FROM` y `PAC_APP_URL` ya
 existían en el código como opcionales; lo que falta es su valor en el servidor.
+# R59 · Metas del paciente
+
+## Lo primero: la premisa del encargo era falsa, y se construyó encima
+
+> «la app profesional no tiene dónde fijarla»
+
+**Sí la tenía.** En Prescripción, `FormConclusion.tsx:427-460`, con «Meta de peso
+(kg)» y «Para cuándo», y «Agua recomendada» justo debajo. Y «Hacia tu meta» del
+paciente leía de ahí, pero **solo de consultas `finalizada`**: por eso podía decir
+«no hay meta» con la meta escrita.
+
+Se reportó antes de tocar código, el usuario decidió construir **encima** y no al
+lado, y eso es lo que hay aquí: un modelo genérico al que la meta de peso **se
+muda**, sin dejar dos metas que se contradigan y sin borrar las columnas viejas.
+
+## Los archivos de migración
+
+- **`073_metas_cuantitativas.sql`**
+- **`074_metas_cualitativas.sql`**
+
+Las dos aditivas, repetibles sin error, normalizadas a LF, y aplicadas desde cero
+sobre **una base propia de la rama** (`nutrismart_metas`), no sobre la compartida.
+**71 migraciones desde vacío**, y una segunda pasada dice «Nada que aplicar».
+
+## El modelo, y las decisiones que lo sostienen
+
+### Una tabla y no ocho columnas más
+
+Hoy las metas son columnas de `conclusion_valoracion`. Las cuatro métricas que
+faltaban serían **ocho columnas más** y seguiría sin haber sitio para el valor de
+partida, la dirección, el estado ni el histórico. Con una tabla, una meta es una
+fila: se fija, se sigue, se logra o se cierra, y queda.
+
+### `uq_meta_viva`: una sola meta por métrica
+
+Índice único parcial sobre `(paciente_id, metrica) where estado in ('borrador','activa')`.
+**Es la garantía de que no hay dos metas de peso.** Lo logrado y lo cerrado no
+cuenta: ahí está el histórico, y hacen falta diez metas de peso cerradas y una
+activa.
+
+### El valor de partida se GUARDA, no se recalcula
+
+El avance va de la **partida** al **objetivo**, no de cero: bajar de 95 a 90
+teniendo 85 de meta es la mitad del camino, no el 94 %. Y la partida se guarda en
+la fila porque **el avance tiene que seguir significando lo mismo dentro de un
+año**: recalculándola contra la medición más antigua disponible, borrar una
+medición vieja movería un avance ya comunicado al paciente.
+
+### `borrador` existe para que publicar sea una decisión
+
+Una meta escrita en una consulta a medias no es una meta: es algo que la
+nutricionista todavía puede cambiar. Vive en `borrador`, el paciente no la ve, y
+al **finalizar la consulta** pasa a `activa`. Mismo criterio que el plan, que solo
+viaja desde consultas finalizadas.
+
+El cambio de estado lo hace `routes/consultas.ts`, **después** del update de la
+consulta y en su propia sentencia: si fallara, la consulta ya está finalizada, que
+es lo que el profesional pidió. Una meta sin publicar se arregla volviendo a
+entrar; una consulta que no se cierra, no.
+
+### Las cualitativas: tres tablas, no una
+
+`meta_cualitativa` (catálogo) · `meta_cualitativa_paciente` (asignación) ·
+`meta_cualitativa_nota` (calificación).
+
+Separarlas no es ceremonia: el catálogo es de la clínica y se edita una vez; la
+asignación es del paciente y cambia con su tratamiento; la calificación es de la
+consulta y **no se puede tocar después**, porque es lo que hace la serie. Todo en
+una tabla, cambiar el nombre de una meta reescribiría el pasado.
+
+El catálogo sigue el patrón de `grupo_intercambio` (048): `clinica_id` anulable y
+dos índices únicos parciales. Las cinco de fábrica son globales; una clínica puede
+tener su propia «Disciplina» sin tocar la global.
+
+### El paciente NUNCA califica
+
+No es una regla de la aplicación, es del esquema:
+`meta_cualitativa_nota.profesional_id` es **`not null`** y el paciente no tiene
+fila en `profesional`. Comprobado: la base rechaza el insert.
+
+Los **dos interruptores son cosas distintas** y van separados a propósito:
+`calificar_en_consulta` y `visible_para_paciente`. Hay cosas que conviene seguir y
+no conviene enseñar — «Disciplina» con un 3 puede ser exactamente lo que no hay
+que mandarle al teléfono a alguien a quien le está costando—, y esa decisión es
+clínica y es por paciente.
+
+## La meta de peso: una sola, con espejo
+
+`conclusion_valoracion.peso_objetivo` **se queda** y se sigue escribiendo. Lo que
+cambia es que el PUT de conclusión escribe **además** la fila de `meta_paciente`,
+dentro de la misma transacción: o se guardan las dos o ninguna.
+
+Por qué en ese sentido y no al revés: Prescripción es el camino que la
+nutricionista ya usa todos los días y el que no se puede olvidar de actualizar.
+Haciéndolo ahí, es imposible acabar con dos metas de peso que se contradigan.
+
+**Vaciar el campo cierra la meta, no la borra.** Quitar una meta de peso es una
+decisión clínica y queda en el histórico.
+
+Y el traspaso de lo que ya existía: la migración 073 copia la meta de peso de la
+**última consulta finalizada** de cada paciente —exactamente la que hoy lee la app
+del paciente—, deduciendo la dirección contra el peso de esa consulta. Es la única
+vez que se deduce, y se puede porque para las metas ya escritas no hay otra fuente.
+
+## Lo que NO se tocó, por decisión
+
+- **«Agua recomendada»**: sigue en Prescripción. Es una indicación diaria, no una
+  meta con recorrido y avance.
+- **`conclusion_valoracion.objetivos`** (texto libre) y **`plan_alimentario.objetivo`**:
+  intactos. En la pestaña nueva se les llama **«Metas medibles»** y **«Metas
+  cualitativas»** para que no se confundan con los «objetivos» de texto libre, que
+  son deliberadamente lo contrario de una meta medible.
+- **El mensaje semanal y el ciclo de 4 semanas del Plan 3**: fuera, como se pidió.
+
+## El promedio semanal de sueño: construido
+
+No existía. El único `avg()` del backend era el del peso. Ahora
+`metas/calculo.ts` lo calcula agrupando por semana en el huso de Costa Rica, 26
+semanas hacia atrás.
+
+**Por qué promedio y no el último dato**: una noche mala no es un retroceso. La
+calidad del sueño es lo único que el paciente apunta a diario, y tomar el último
+valor convertiría la meta en una moneda al aire: hoy 8, mañana 4.
+
+Y **no se mezcla con nada**: `Progreso.tsx` defiende la separación «En consulta»
+vs «En casa», y tiene razón. Cada meta lee de su fuente, y la pantalla dice de
+cuál en cada caso.
+
+## Nada propone metas
+
+- El formulario nace **vacío**: sin objetivo precargado, sin fecha sugerida, sin
+  nota de fábrica. **Comprobado en el navegador.**
+- La calculadora enseña un «peso meta por IMC», y ese número **no llega** a la
+  meta: vive en el borrador de la calculadora y nunca se copia.
+- El prompt de IA (`ia/prompts.ts:567`) ya prohibía inventar metas.
+
+## Las gráficas: SVG propio, sin librerías
+
+Mismo enfoque que las otras cuatro de la aplicación. El argumento ya estaba
+escrito en `TendenciaModal` cuando se propuso `recharts`, y sigue valiendo: los
+colores tienen que salir de los tokens para que una gráfica signifique lo mismo en
+todas las clínicas, y meter una librería para la quinta dejaría dos estilos
+conviviendo.
+
+Dos detalles que no son adorno:
+
+- En la **evolución**, el orden de pintado es banda → línea de meta → serie. Al
+  revés, la línea de meta taparía el dato que se viene a mirar.
+- En las **calificaciones**, el eje va **siempre de 1 a 10**, no del mínimo al
+  máximo de la serie. Con un eje que se ajusta, pasar de 7 a 8 dibuja la misma
+  subida dramática que pasar de 2 a 9, y la gráfica miente sin decir una sola
+  cifra falsa.
+
+## La tendencia no se inventa
+
+Compara el promedio de la primera mitad con el de la segunda, y **con menos de
+cuatro puntos devuelve null**: tres consultas no son una tendencia. Medio punto en
+una escala de 10 es ruido, no mejoría.
+
+## Comprobación
+
+### `verificar:metas` — contra la base real
+
+```
+DATABASE_URL=postgres://…/nutrismart_metas npm run verificar:metas -w @nutrismart/api
+```
+
+**40 comprobaciones, verdes.** Crea su propia clínica, profesional, paciente y
+consultas en una transacción que **se deshace**. No depende de la semilla —que hoy
+no corre en una base desde cero, defecto ajeno a esta rebanada— ni de qué datos
+haya: una prueba que mide lo que encuentre pasa por vacuidad el día que la base
+esté vacía.
+
+Lo que puede salir mal aquí no es el SQL, es la **semántica**, y es lo que se mide:
+
+- La base **rechaza** una segunda meta viva de peso; con la anterior cerrada, sí
+  deja fijar otra, y el histórico queda completo.
+- El avance: 60 % de 90 a 80 estando en 84. Pasarse da **100, no más**; alejarse
+  da **0, no negativo** —se lee como castigo—; sin partida o sin mediciones da
+  **null, que no es 0**; `mantener` no da porcentaje pero sí tolerancia.
+- El sueño: dos noches de 4 y 8 en la misma semana promedian **6**, no 8.
+- Un **borrador** no está publicado; al finalizar la consulta, sí.
+- Una calificación **sin profesional se rechaza**; un 0 y un 11 también; y no caben
+  dos opiniones de la misma consulta.
+- Desde **otra clínica**, ni una fila.
+- Una meta «lograda» **sin fecha de logro** se rechaza.
+
+> Un hallazgo del propio arnés: `serieDeMetrica` usaba `pool.query`, que coge otra
+> conexión y **no ve** lo que la prueba acaba de insertar en su transacción. La
+> prueba medía series vacías creyendo que medía las suyas. Se le añadió el
+> parámetro `cliente?: PoolClient` opcional, el mismo patrón que ya usa
+> `pacientes/repositorio.ts`.
+
+### `verificar:metas-pro` — la pestaña, en navegador
+
+**210 comprobaciones**, WebKit y Chromium, iPad en las dos orientaciones y celular.
+
+Lo que solo existe pintado: el aviso de «sin publicar» y su desaparición sin
+borradores; que una meta sin mediciones **lo diga** en vez de enseñar un 0 %; que
+el eje de calificaciones vaya de 1 a 10; que la consulta finalizada **no deje
+escribir** pero sí ver; que lo que se manda al guardar sea lo que se escribió —y
+que la nota vaya `null` y no cadena vacía—; y que **el formulario nazca vacío**.
+
+### `verificar:metas-paciente` — «Hacia tus metas»
+
+**92 comprobaciones**, WebKit y Chromium, iPhone e iPad.
+
+- **Sin metas, el mensaje va en plural.** Y se comprueba además que **no queda
+  rastro** del texto en singular.
+- La meta de peso aparece **una sola vez**: la tarjeta vieja no se pinta cuando la
+  nueva la cubre, porque enseñar la misma meta dos veces con dos cálculos sería
+  peor que no enseñarla.
+- Cada meta dice **de dónde sale su número**: de consulta o del promedio semanal
+  de lo que apunta en casa.
+- Una meta alcanzada **se celebra** en vez de quedarse en «100 %».
+- La cualitativa **no marcada visible no se le enseña**, y la que sí dice que
+  **las anota su nutricionista** — sin eso parecen una autoevaluación que él no
+  hizo.
+
+### Lo demás
+
+- `tsc --noEmit` y `build` de las tres aplicaciones: limpios.
+- **Los arneses vecinos siguen verdes**: `verificar:avatar`, `verificar:lab2`,
+  `verificar:plan`, `verificar:calculadora` y `verificar:precarga`. Se tocó
+  `vite.verificar.config.ts` en las dos aplicaciones y había que comprobarlo.

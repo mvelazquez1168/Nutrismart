@@ -33,19 +33,25 @@ export default defineConfig({
    */
   publicDir: r('./public'),
   /*
-   * El arnes de «Mi plan» SI sustituye modulos — R59.
+   * «Mi plan» y «Hacia tus metas» SI sustituyen modulos — R59.
    *
-   * El del avatar no necesitaba ninguno: se dibuja entero en el navegador.
-   * La pantalla del plan, en cambio, pide a la API, pasa por Keycloak y lee
-   * el perfil, y nada de eso existe en una pagina suelta. Lo que se mide es
-   * lo que pinta con una respuesta dada, asi que la respuesta la da el stub.
+   * El arnes del avatar no necesitaba ninguno: se dibuja entero en el
+   * navegador. Esas dos pantallas, en cambio, piden a la API, pasan por
+   * Keycloak y leen el perfil, y nada de eso existe en una pagina suelta. Lo
+   * que se mide es lo que pintan con una respuesta dada, asi que la respuesta
+   * la da el stub.
+   *
+   * `lib/api` apunta a UN solo stub, `stub-api.ts`, porque un alias resuelve
+   * un especificador a un archivo y las dos pantallas lo importan igual. Ese
+   * archivo no finge nada: solo reexporta los dos stubs que si lo hacen, uno
+   * por endpoint. Ahi esta explicado por que.
    *
    * Los alias NO afectan al arnes del avatar: aquellos modulos no importan
-   * `lib/api` ni `lib/keycloak`.
+   * `lib/api`, `lib/keycloak` ni `hooks/usePerfil`.
    */
   resolve: {
     alias: [
-      { find: /^\.\.\/lib\/api$/, replacement: r('./verificacion/stub-api-plan.ts') },
+      { find: /^\.\.\/lib\/api$/, replacement: r('./verificacion/stub-api.ts') },
       { find: /^\.\.\/lib\/keycloak$/, replacement: r('./verificacion/stub-keycloak.ts') },
       { find: /^\.\.\/hooks\/usePerfil$/, replacement: r('./verificacion/stub-perfil.tsx') },
     ],

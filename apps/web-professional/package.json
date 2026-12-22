@@ -16,7 +16,8 @@
     "verificar:campos": "node verificacion/verificar-campos.mjs",
     "verificar:etiquetas": "node verificacion/verificar-etiquetas.mjs",
     "verificar:sin-equivalencia": "node verificacion/verificar-sin-equivalencia.mjs",
-    "verificar:monitoreo": "node verificacion/verificar-monitoreo.mjs"
+    "verificar:monitoreo": "node verificacion/verificar-monitoreo.mjs",
+    "verificar:metas-pro": "node verificacion/verificar-metas-pro.mjs"
   },
   "dependencies": {
     "@nutrismart/design-system": "*",

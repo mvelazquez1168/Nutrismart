@@ -18,6 +18,14 @@ import { pool } from '../db.js'
 import { requireAuth, requireAuthPaciente } from '../auth.js'
 import { resolverAlcance } from '../pacientes/acceso.js'
 import { esUuid } from '../pacientes/validacion.js'
+import {
+  METRICAS,
+  calcularAvance,
+  serieDeMetrica,
+  tendencia,
+  type Direccion,
+  type Metrica,
+} from '../metas/calculo.js'
 
 const PRIORIDADES = ['alta', 'normal', 'baja'] as const
 type Prioridad = (typeof PRIORIDADES)[number]
@@ -59,6 +67,105 @@ async function sinExpediente(sub: string) {
 }
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
+
+/**
+ * Las metas que el paciente puede ver — R59.
+ *
+ * Dos filtros, y los dos importan:
+ *
+ *   · **Cuantitativas**: solo `estado = 'activa'`. Lo que está en borrador se
+ *     escribió en una consulta que aún no se ha cerrado, y hasta que se cierre
+ *     no es una meta: es algo que la nutricionista todavía puede cambiar.
+ *   · **Cualitativas**: solo las marcadas `visible_para_paciente`. Hay cosas
+ *     que conviene seguir y no conviene enseñar, y quién decide es ella.
+ *
+ * El avance lo calcula `metas/calculo.ts`, el MISMO módulo que usa la pestaña
+ * del profesional. Si la nutricionista le dice «vas por el 60 %» y el teléfono
+ * dice 55, el que pierde credibilidad es el sistema.
+ */
+async function metasDelPaciente(clinicaId: string, pacienteId: string) {
+  const { rows: cuant } = await pool.query(
+    `select id, metrica::text as metrica, direccion::text as direccion,
+            valor_objetivo, valor_partida,
+            to_char(fecha_objetivo,'YYYY-MM-DD') as fecha_objetivo, nota
+       from meta_paciente
+      where clinica_id = $1 and paciente_id = $2 and estado = 'activa'
+      order by metrica`,
+    [clinicaId, pacienteId],
+  )
+
+  const cuantitativas = await Promise.all(
+    cuant.map(async (m) => {
+      const metrica = m['metrica'] as Metrica
+      const serie = await serieDeMetrica(clinicaId, pacienteId, metrica)
+      return {
+        id: m['id'],
+        metrica,
+        etiqueta: METRICAS[metrica].etiqueta,
+        unidad: METRICAS[metrica].unidad,
+        /** «En consulta» o «en casa»: no son datos comparables y se dice. */
+        fuente: METRICAS[metrica].fuente,
+        direccion: m['direccion'],
+        valorObjetivo: Number(m['valor_objetivo']),
+        valorPartida: num(m['valor_partida']),
+        fechaObjetivo: m['fecha_objetivo'],
+        nota: m['nota'],
+        avance: calcularAvance(
+          serie,
+          m['direccion'] as Direccion,
+          Number(m['valor_objetivo']),
+          num(m['valor_partida']),
+        ),
+      }
+    }),
+  )
+
+  const { rows: notas } = await pool.query(
+    `select a.id, c.nombre, c.descripcion, n.valor,
+            con.numero_consulta,
+            to_char(con.fecha_consulta,'YYYY-MM-DD') as fecha
+       from meta_cualitativa_paciente a
+       join meta_cualitativa c on c.id = a.meta_id
+       left join meta_cualitativa_nota n on n.asignacion_id = a.id
+       left join consulta con on con.id = n.consulta_id
+      where a.clinica_id = $1 and a.paciente_id = $2
+        and a.activo = true and a.visible_para_paciente = true
+      order by c.nombre, con.numero_consulta asc`,
+    [clinicaId, pacienteId],
+  )
+
+  const porMeta = new Map<
+    string,
+    { nombre: string; descripcion: string | null; serie: { fecha: string; valor: number }[] }
+  >()
+  for (const n of notas) {
+    const id = n['id'] as string
+    if (!porMeta.has(id)) {
+      porMeta.set(id, {
+        nombre: n['nombre'] as string,
+        descripcion: n['descripcion'] as string | null,
+        serie: [],
+      })
+    }
+    // El `left join` trae una fila sin calificación cuando la meta está
+    // asignada y nunca se ha puntuado. Es una meta válida sin serie, no una
+    // fila que descartar.
+    if (n['valor'] !== null && n['fecha'] !== null) {
+      porMeta.get(id)!.serie.push({ fecha: n['fecha'] as string, valor: Number(n['valor']) })
+    }
+  }
+
+  const cualitativas = [...porMeta.entries()].map(([id, m]) => ({
+    id,
+    nombre: m.nombre,
+    descripcion: m.descripcion,
+    serie: m.serie,
+    ultima: m.serie[m.serie.length - 1]?.valor ?? null,
+    tendencia: tendencia(m.serie.map((s) => s.valor)),
+  }))
+
+  return { cuantitativas, cualitativas }
+}
 
 const SELECT_TAREA = `
   t.id, t.titulo, t.descripcion,
@@ -212,6 +319,22 @@ export async function registerPacienteProgresoRoutes(app: FastifyInstance): Prom
           kcalObjetivo: num(meta.rows[0]?.['kcal_prescritas']),
         },
         avance,
+        /*
+         * Las metas del paciente — R59.
+         *
+         * `meta` (arriba) se queda tal cual: es la meta de peso que esta
+         * pantalla ya leía, y quitarla rompería la tarjeta que la usa. Lo
+         * nuevo va aparte, en `metas`, para que la app pueda pintar las dos
+         * cosas sin que la vieja cambie de forma el día del despliegue.
+         *
+         * Solo lo PUBLICADO: `estado = 'activa'`. Un borrador de una consulta
+         * sin finalizar no es una meta todavía.
+         *
+         * Y de las cualitativas, solo las marcadas visibles. «Disciplina» con
+         * un 3 puesto por su nutricionista puede ser exactamente lo que no
+         * hay que mandarle al teléfono, y esa decisión es por paciente.
+         */
+        metas: await metasDelPaciente(pac.clinica_id, pac.id),
         // Las dos series van etiquetadas y separadas a propósito.
         pesoEnConsulta: serieClinica,
         pesoEnCasa: casa.rows.map((r) => ({

@@ -27,6 +27,7 @@ import { ObservacionesHistorial } from '../components/eval/ObservacionesHistoria
 import { TabsDietetico } from '../components/eval/TabsDietetico'
 import { FormConclusion } from '../components/eval/FormConclusion'
 import { ResumenPlanPrescrito } from '../components/eval/ResumenPlanPrescrito'
+import { PanelMetas } from '../components/eval/PanelMetas'
 import { BannerSeguimiento } from '../components/eval/BannerSeguimiento'
 import { DashboardDeltaConsultas } from '../components/eval/DashboardDeltaConsultas'
 import { getUltimaFinalizada, type FotoConsulta } from '../api/seguimiento'
@@ -42,6 +43,8 @@ export function ValoracionPaciente() {
   const [error, setError] = useState<string | null>(null)
   const [finalizando, setFinalizando] = useState(false)
   const [anterior, setAnterior] = useState<FotoConsulta | null>(null)
+  /** Cuántas metas se publicaron al finalizar. null = no hubo ninguna. */
+  const [metasPublicadas, setMetasPublicadas] = useState<number | null>(null)
 
   const refrescar = useCallback(
     async (signal?: AbortSignal) => {
@@ -83,6 +86,15 @@ export function ValoracionPaciente() {
     try {
       const c = await finalizarConsulta(id, consultaId)
       setConsulta(c)
+      /*
+       * El aviso de que las metas ya se publicaron — R59.
+       *
+       * Publicar es un efecto de finalizar, y sin decirlo es invisible: la
+       * nutricionista pulsa «Finalizar» y lo que cambia es lo que el paciente
+       * ve en su teléfono. Mejor que lo sepa en el momento.
+       */
+      const n = c.metasPublicadas ?? 0
+      setMetasPublicadas(n > 0 ? n : null)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'No se pudo finalizar la valoración')
     } finally {
@@ -165,6 +177,30 @@ export function ValoracionPaciente() {
           </button>
         )}
       </header>
+
+      {/*
+        Las metas ya se publicaron — R59.
+
+        Va por delante del aviso de «finalizada» porque es lo que acaba de
+        cambiar para el paciente, y es lo que la nutricionista no puede ver
+        desde aquí: lo ve él, en su teléfono.
+      */}
+      {metasPublicadas !== null && (
+        <p
+          className="rounded-md border p-3 text-sm"
+          style={{
+            borderColor: 'var(--status-normal)',
+            backgroundColor: 'color-mix(in srgb, var(--status-normal) 8%, transparent)',
+            color: 'var(--ink)',
+          }}
+        >
+          <span aria-hidden="true">✓ </span>
+          {metasPublicadas === 1
+            ? 'Se publicó 1 meta.'
+            : `Se publicaron ${metasPublicadas} metas.`}{' '}
+          El paciente ya las ve en su aplicación.
+        </p>
+      )}
 
       {finalizada && (
         <p className="rounded-md border border-border bg-surface-2 p-3 text-sm text-muted">
@@ -255,6 +291,11 @@ export function ValoracionPaciente() {
           />
           <ResumenPlanPrescrito pacienteId={id} />
         </div>
+      )}
+
+      {/* «Metas», justo después de Prescripción — R59. */}
+      {tab === 'metas' && (
+        <PanelMetas pacienteId={id} consultaId={consultaId} bloqueada={finalizada} />
       )}
 
       {/* Atajo de vuelta cuando la valoración ya se cerró. */}
