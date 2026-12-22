@@ -149,9 +149,21 @@ ok(
   `el almuerzo ya escrito NO se pisa: "${porFranja['Almuerzo'].texto}"`,
 )
 ok(!porFranja['Almuerzo'].marcada, 'el almuerzo no lleva el distintivo: no se precargó')
+
+/*
+ * La franja que el paciente dejo EN BLANCO en el consumo usual — R59.
+ *
+ * Es la otra mitad del caso reportado. Una franja sin texto no puede
+ * rellenarse con una cadena vacia ni contarse como precargada: el plan
+ * quedaria con un «Ejemplo de menu» vacio y marcado como si viniera de algun
+ * sitio, que es peor que dejarlo en blanco.
+ */
+ok(porFranja['Cena'].texto === '', `la cena, sin texto en el consumo usual, queda vacia`)
+ok(!porFranja['Cena'].marcada, 'y no lleva distintivo: no se precargo nada ahi')
+
 ok(
-  inicial.filter((m) => m.marcada).length === 5,
-  `cinco franjas llevan «del consumo usual» (son ${inicial.filter((m) => m.marcada).length})`,
+  inicial.filter((m) => m.marcada).length === 4,
+  `cuatro franjas llevan «del consumo usual» (son ${inicial.filter((m) => m.marcada).length})`,
 )
 const aviso = await p1.evaluate(() => document.body.innerText)
 // La fecha se pinta legible, no en ISO: se comprueba la forma final.
@@ -179,8 +191,8 @@ const desayuno = trasVaciar.find((m) => m.franja === 'Desayuno')
 ok(desayuno.texto === '', 'el desayuno vaciado SIGUE vacío: no se vuelve a precargar')
 ok(!desayuno.marcada, 'al editarla, la franja pierde el distintivo')
 ok(
-  trasVaciar.filter((m) => m.marcada).length === 4,
-  `quedan cuatro marcadas (son ${trasVaciar.filter((m) => m.marcada).length})`,
+  trasVaciar.filter((m) => m.marcada).length === 3,
+  `quedan tres marcadas (son ${trasVaciar.filter((m) => m.marcada).length})`,
 )
 
 /* ---- 3. Editar una precargada la deja como del profesional ---- */
@@ -233,7 +245,7 @@ await new Promise((r) => setTimeout(r, 300))
 const fondo = await p2.evaluate(() => getComputedStyle(document.body).backgroundColor)
 ok(fondo !== 'rgb(255, 255, 255)', `el tema oscuro aplica (fondo ${fondo})`)
 const oscuro = await leerMenus(p2)
-ok(oscuro.filter((m) => m.marcada).length === 5, 'el distintivo también se pinta en oscuro')
+ok(oscuro.filter((m) => m.marcada).length === 4, 'el distintivo también se pinta en oscuro')
 const desborde = await p2.evaluate(
   () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
 )

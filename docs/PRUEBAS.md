@@ -6763,3 +6763,142 @@ motor y pantalla:
 - `tsc --noEmit` y `vite build` de la app del paciente: limpios.
 - **Sin API, sin migraciones y sin tocar datos guardados**: lo que cada paciente
   eligió sigue igual, incluido el tono, que se guarda aunque su peinado no lo use.
+# R59 · Por qué la precarga del «Ejemplo de menú» no se disparaba
+
+## Lo primero: la precarga ya existía
+
+El encargo la daba por inexistente, y no lo era. `lib/precargaMenu.ts` está escrita
+desde DIET-2, con la **correspondencia explícita de nombres** que se pedía —las seis
+franjas escritas una a una, `merienda_manana → merienda_am` y
+`merienda_tarde → merienda_pm`—, enganchada en `PlanEditor.tsx:92-133` con cerrojo
+de una sola precarga por montaje, respeto a lo ya escrito y distintivo de «viene del
+consumo usual». Y tenía dos arneses.
+
+Así que el trabajo no era construirla: era **averiguar por qué no se disparaba**.
+
+## Eran DOS causas, no una, y las dos en la misma consulta SQL
+
+Reproducidas contra la base de desarrollo real antes de tocar nada.
+
+### 1 · Acotaba por quién atendió, no por de quién es el paciente
+
+`GET /api/pacientes/:id/consumo-usual-reciente` filtraba por
+**`con.profesional_id = $3`**. En **este mismo archivo**, `cargarConsulta` acota por
+`p.nutricionista_id` — igual que `pacienteVisible` y que el resto del sistema.
+
+La consecuencia, medida con datos reales: la paciente **Ana Castro** tiene su
+consulta atendida por el profesional `22222222` y su nutricionista asignada es
+`44444444`. Resultado de la consulta vieja:
+
+```
+administrador (sin acotar):  consulta #20 · 0 franjas con texto
+su nutricionista asignada:   SIN FILA — la precarga no se dispara
+```
+
+Una nutricionista que **sí puede abrir al paciente** —porque está asignada a él— no
+veía su consumo usual si la consulta la había atendido una compañera. Dos reglas de
+alcance distintas para el mismo paciente, y la rara era esta.
+
+### 2 · La consulta más reciente puede tener el consumo usual vacío
+
+La fila de `registro_dietetico` se crea en cuanto alguien **abre y guarda** la
+pestaña dietética, aunque no escriba nada. Esa fila vacía ganaba el
+`order by numero_consulta desc limit 1` y **tapaba a la consulta anterior**, que era
+la que sí tenía el texto. El filtro de «franja con texto» estaba **después** de
+elegir la consulta, así que llegaba tarde: la buena ya se había descartado.
+
+Se ve en la misma salida: sin acotar, la consulta elegida traía **0 franjas con
+texto**.
+
+## De qué evaluación toma los datos, si el paciente tiene varias
+
+**Antes:** de la consulta con el `numero_consulta` más alto que tuviera un registro
+de consumo usual —con texto o sin él—, y solo si la había atendido quien pregunta.
+
+**Ahora:** de la consulta con el `numero_consulta` más alto **que de verdad tenga
+algo escrito**, dentro del alcance del profesional —que ahora es el mismo que el del
+resto del expediente—.
+
+## El arreglo
+
+Dos cambios en la consulta de `routes/registroDietetico.ts`:
+
+- `join paciente p` y `p.nutricionista_id = $3` en vez de `con.profesional_id = $3`.
+- Un `exists` sobre `jsonb_array_elements(rd.filas)` **dentro** de la selección, que
+  exige al menos una franja con `btrim(alimentos_consumidos) <> ''`.
+
+**Solo la API.** Sin migraciones, y el cliente no cambia: lo que devuelve la ruta
+sigue siendo el texto tal cual, y `precargaDesdeConsumoUsual` hace lo mismo que
+hacía. El resto de lo que pedía el encargo ya se cumplía: valor real y editable (no
+texto de instrucción), solo rellena filas vacías, texto sin insignias ni análisis, y
+distintivo discreto.
+
+## Comprobación
+
+### `verificar:consumo-usual` — contra la base real
+
+```
+npm run verificar:consumo-usual -w @nutrismart/api
+```
+
+**Verde.** Construye el escenario exacto en una transacción que **se deshace**: dos
+consultas del mismo paciente, la más reciente con el consumo usual **vacío** y la
+anterior **con texto**, atendidas por un profesional **distinto** de la nutricionista
+asignada.
+
+Tres detalles que hacen que la prueba mida lo que dice:
+
+- **Elige un paciente de una clínica con dos profesionales.** La primera causa solo
+  se reproduce si «quién atendió» y «de quién es el paciente» pueden ser personas
+  distintas; cogiendo el primer paciente que apareciera, el bloque se omitía y la
+  prueba quedaba a medias sin que se notara.
+- **Aparta el consumo usual que el paciente ya tuviera**, dentro de la transacción.
+  Sin eso, una consulta real con texto atendida por la propia nutricionista hacía
+  fallar el bloque por un motivo que no tiene que ver con el defecto.
+- **Corre las DOS consultas, la vieja y la nueva.** El bloque «lo que hacía ANTES»
+  es la prueba de que el defecto existía, y queda dentro del arnés en vez de en una
+  nota:
+
+```
+── 1. Lo que hacía ANTES ──
+  ✓ sin acotar, elegía la consulta #9002 y traía 0 franjas con texto
+  ✓ y para la nutricionista ASIGNADA no devolvía ni una fila
+
+── 2. Lo que hace AHORA ──
+  ✓ salta la vacía (#9002) y elige la que tiene texto (#9001)
+  ✓ la nutricionista asignada SÍ lo ve, aunque la consulta la atendiera otra
+```
+
+Más: que el alcance **sigue cerrado** donde debe (otra profesional no ve el consumo
+usual del paciente; otra clínica tampoco) y que **sin una sola franja escrita no se
+devuelve consulta** — el editor deja el plan en blanco en vez de inventar una.
+
+### `verificar:precarga` — el caso exacto del reporte
+
+**38 comprobaciones** (eran 34). El bloque nuevo monta **el escenario completo de una
+pieza**, y no por partes, porque es así como falla: cada regla por separado ya estaba
+probada y aun así el caso entero no rellenaba nada.
+
+- Las **dos meriendas**, que son las que cambian de nombre entre pantallas.
+- Una franja **sin texto** (`cena`) → no crea entrada en el plan.
+- Una franja **con texto en las dos pantallas** (`almuerzo`) → **no se pisa** lo que
+  la nutricionista ya escribió.
+- Y el otro lado de la misma regla: con el plan en blanco, esa misma franja **sí**
+  entra. Lo que no se precarga no es «el almuerzo», es «lo que ya estaba escrito».
+
+### `verificar:plan` — en el navegador
+
+**24 comprobaciones** (eran 22). Se añadió al stub una franja **sin texto** en el
+consumo usual, que era la mitad del caso reportado que faltaba aquí: tiene que
+quedar vacía en el plan y **sin distintivo**, no rellenarse con una cadena vacía ni
+contarse como precargada.
+
+Al hacerlo saltaron dos aserciones que daban por hecho el conteo anterior (cinco
+precargadas, luego cuatro); se ajustaron a cuatro y tres, que es lo correcto con una
+franja menos.
+
+### Lo demás
+
+- `tsc --noEmit` y `build` de la API: limpios.
+- La app profesional **no cambia**: solo se tocaron archivos de `verificacion/`, que
+  no entran en el bundle. Por eso solo se publica imagen de `nutrismart-api`.
