@@ -30,7 +30,15 @@ const r = (p: string) => fileURLToPath(new URL(p, import.meta.url))
  *   api/registroDietetico   de ahi sale el consumo usual que se precarga
  *   api/calculadora         el borrador que se autoguarda
  *   api/valoracion          la ultima medicion antropometrica
+ *   api/pacientes           el alta y la edicion de paciente escriben
+ *   api/clinico             de ahi sale la lista de medicacion
  *   contexts/CambiosSinGuardar  usa el router, y el arnes no lo tiene
+ *
+ * `contexts/CambiosSinGuardar` aparece con UNO y con DOS niveles de `../`.
+ * No es una duplicacion: lo importan tanto `components/` como
+ * `components/eval/`, y Vite resuelve el alias contra el especificador tal
+ * como se escribio, no contra la ruta ya resuelta. Cada nivel necesita su
+ * entrada aunque apunten al mismo stub.
  */
 export default defineConfig({
   root: r('./verificacion'),
@@ -54,6 +62,16 @@ export default defineConfig({
       {
         find: /^\.\.\/\.\.\/api\/valoracion$/,
         replacement: r('./verificacion/stub-valoracion.ts'),
+      },
+      { find: /^\.\.\/api\/pacientes$/, replacement: r('./verificacion/stub-pacientes.ts') },
+      { find: /^\.\.\/\.\.\/api\/clinico$/, replacement: r('./verificacion/stub-clinico.ts') },
+      {
+        find: /^\.\.\/\.\.\/api\/registroDietetico$/,
+        replacement: r('./verificacion/stub-dietetico.ts'),
+      },
+      {
+        find: /^\.\.\/\.\.\/contexts\/CambiosSinGuardar$/,
+        replacement: r('./verificacion/stub-cambios.tsx'),
       },
     ],
   },
