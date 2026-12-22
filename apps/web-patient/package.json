@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "verificar:avatar": "node verificacion/verificar-avatar.mjs",
-    "verificar:avatar-categorias": "node verificacion/verificar-avatar-categorias.mjs"
+    "verificar:avatar-categorias": "node verificacion/verificar-avatar-categorias.mjs",
+    "verificar:plan-visual": "node verificacion/verificar-plan-visual.mjs"
   },
   "dependencies": {
     "@dicebear/core": "9.2.4",

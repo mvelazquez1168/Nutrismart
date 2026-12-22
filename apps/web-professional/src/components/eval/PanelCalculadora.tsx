@@ -480,6 +480,16 @@ export function PanelCalculadora({
   const [grasaPct, setGrasaPct] = useState('30')
   const [reqDieta, setReqDieta] = useState('')
   const [porciones, setPorciones] = useState<Record<string, number>>({})
+  /**
+   * Nota corta por grupo, para el paciente — R59.
+   *
+   * Va por `clave` de grupo, como `porciones`, y no por etiqueta: la etiqueta
+   * es lo que se ve y podría cambiar; la clave es lo que identifica.
+   *
+   * Nace vacío y se queda vacío si la nutricionista no escribe nada. **Sin
+   * consejos por defecto**: lo que lee el paciente lo escribió ella.
+   */
+  const [notasGrupo, setNotasGrupo] = useState<Record<string, string>>({})
   const [naRecomendado, setNaRecomendado] = useState('')
   const [naAportado, setNaAportado] = useState('')
   /** Meta de sodio elegida, en mg/día (R44). null = sin elegir. */
@@ -628,11 +638,17 @@ export function PanelCalculadora({
       METODOS_DIETA[datosGuardados.metodoDieta].grupos.map((g) => [g.etiqueta, g.clave]),
     )
     const p: Record<string, number> = {}
+    const n: Record<string, string> = {}
     for (const l of datosGuardados.listasIntercambio) {
       const clave = porEtiqueta.get(l.grupo)
-      if (clave) p[clave] = l.porciones
+      if (clave) {
+        p[clave] = l.porciones
+        // Ausente en lo guardado antes de R59: se queda sin nota.
+        if (l.nota) n[clave] = l.nota
+      }
     }
     setPorciones(p)
+    setNotasGrupo(n)
     // Ausente en lo guardado antes de la R44: se queda sin elegir.
     if (datosGuardados.sodioMg != null) setSodioMg(datosGuardados.sodioMg)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -989,7 +1005,12 @@ export function PanelCalculadora({
     // nombre visible del grupo.
     const listasIntercambio: LineaIntercambio[] = distribucion.filas
       .filter((f) => f.porciones > 0)
-      .map((f) => ({ grupo: f.etiqueta, porciones: f.porciones }))
+      .map((f) => {
+        // La nota solo viaja si tiene algo escrito: la clave ausente es
+        // «no escribió nada», y es distinto de una nota vacía.
+        const nota = (notasGrupo[f.clave] ?? '').trim()
+        return { grupo: f.etiqueta, porciones: f.porciones, ...(nota !== '' ? { nota } : {}) }
+      })
     onEnviar({
       metaCalorica: Math.round(reqN),
       metodoDieta,
@@ -1658,11 +1679,63 @@ export function PanelCalculadora({
                       <td className="px-2 py-1 text-right tabular-nums">{distribucion.adecuacion.kcal}%</td>
                       {metodo.columnasExtra && <td colSpan={4} />}
                     </tr>
+                    {/* La nota por grupo va FUERA de la tabla, justo debajo.
+                        Ver el bloque «Notas para el paciente». */}
                   </tfoot>
                 </table>
               </div>
             ) : (
               <p className="text-xs text-muted">Indica el REQ y una distribución que sume 100 %.</p>
+            )}
+
+            {/*
+              Notas para el paciente, una por grupo — R59.
+
+              Van aquí abajo y no como columna de la tabla: esa tabla es
+              densa, cambia de ancho según el método y tiene hasta diez
+              columnas numéricas. Meter un campo de texto entre ellas
+              estrecharía lo que hay que leer de un vistazo mientras se
+              calcula, que es otro trabajo distinto de escribirle al paciente.
+
+              Solo aparecen los grupos CON porciones: una nota sobre un grupo
+              que no se prescribió no la va a ver nadie.
+
+              Ningún texto de fábrica. Si no se escribe, la tarjeta del
+              paciente sale sin nota.
+            */}
+            {distribucion && distribucion.filas.some((f) => f.porciones > 0) && (
+              <div className="rounded-md border border-border p-2">
+                <p className="text-xs font-semibold text-ink">Notas para el paciente</p>
+                <p className="mb-2 text-[0.7rem] text-muted">
+                  Opcional, una por grupo. Las lee el paciente en «Mi plan», junto a sus
+                  porciones.
+                </p>
+                <div className="space-y-1.5">
+                  {distribucion.filas
+                    .filter((f) => f.porciones > 0)
+                    .map((f) => (
+                      <div key={f.clave} className="flex items-center gap-2">
+                        <label
+                          htmlFor={`nota-${f.clave}`}
+                          className="w-36 shrink-0 text-xs text-ink"
+                        >
+                          {f.etiqueta}
+                        </label>
+                        <input
+                          id={`nota-${f.clave}`}
+                          type="text"
+                          maxLength={300}
+                          value={notasGrupo[f.clave] ?? ''}
+                          onChange={(e) =>
+                            setNotasGrupo((prev) => ({ ...prev, [f.clave]: e.target.value }))
+                          }
+                          placeholder="Ej: prefiere las de temporada"
+                          className="min-w-0 flex-1 rounded border border-border bg-surface p-1 text-xs text-ink outline-none placeholder:text-muted focus:border-primary"
+                        />
+                      </div>
+                    ))}
+                </div>
+              </div>
             )}
 
             {/* Cálculo de sal — INCIENSA */}

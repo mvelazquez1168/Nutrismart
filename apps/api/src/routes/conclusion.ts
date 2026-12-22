@@ -92,14 +92,34 @@ function sanearDatosCalculadora(v: unknown): unknown {
   }
   const dm = (o['distribucionMacros'] ?? {}) as Record<string, unknown>
   const lineasRaw = Array.isArray(o['listasIntercambio']) ? o['listasIntercambio'] : []
+  /**
+   * Tope de la nota por grupo — R59.
+   *
+   * No hay `CHECK` que lo imponga: `datos_calculadora` es un `jsonb` sin
+   * esquema en la base, asi que el limite vive aqui, que es el unico sitio por
+   * el que el documento entra. 300 caracteres son dos frases: lo que cabe en
+   * una tarjeta del telefono del paciente sin convertirla en un muro.
+   */
+  const TOPE_NOTA_GRUPO = 300
+
   const listasIntercambio = lineasRaw
     .map((l) => {
       const lo = (l ?? {}) as Record<string, unknown>
       const grupo = typeof lo['grupo'] === 'string' ? lo['grupo'].trim() : ''
       const porciones = Number(lo['porciones'])
-      return grupo !== '' && Number.isFinite(porciones) && porciones > 0 ? { grupo, porciones } : null
+      if (grupo === '' || !Number.isFinite(porciones) || porciones <= 0) return null
+      /*
+       * La nota es OPCIONAL y nace vacia — R59.
+       *
+       * «Sin consejos por defecto»: si la nutricionista no escribe nada, la
+       * clave no se guarda y la tarjeta del paciente sale sin nota. Poner un
+       * texto de fabrica seria ponerle en la boca un consejo que no dio.
+       */
+      const notaRaw = typeof lo['nota'] === 'string' ? lo['nota'].trim() : ''
+      const nota = notaRaw === '' ? null : notaRaw.slice(0, TOPE_NOTA_GRUPO)
+      return { grupo, porciones, ...(nota !== null ? { nota } : {}) }
     })
-    .filter((x): x is { grupo: string; porciones: number } => x !== null)
+    .filter((x): x is { grupo: string; porciones: number; nota?: string } => x !== null)
 
   /* ---- Cunningham y gasto por ejercicio (R42) ----
    *
