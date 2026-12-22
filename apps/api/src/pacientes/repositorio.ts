@@ -40,6 +40,35 @@ export interface PacienteDetalle {
   alergias: { descripcion: string }[]
   nutricionista: string | null
   baja: { motivo: string | null; fecha: string } | null
+  /** En qué quedó la invitación a la app del paciente — R59. */
+  invitacion: EstadoInvitacion
+}
+
+/**
+ * En qué quedó la invitación, para la ficha del paciente.
+ *
+ * Cinco estados y no cuatro: a los que pidió el reporte —sin invitar,
+ * enviada, falló, aceptada— se añade `caducada`, porque es el caso que
+ * explica el «le invité y no puede entrar» sin que nada haya fallado. Se
+ * resuelve pidiendo otra, y confundirlo con «falló» manda a revisar el
+ * servidor cuando lo único que pasó es que pasaron los siete días.
+ */
+export interface EstadoInvitacion {
+  estado: 'sin_invitar' | 'enviada' | 'fallo' | 'caducada' | 'aceptada'
+  /** Por qué no salió el correo. Solo en `fallo`, y sin secretos. */
+  motivo: string | null
+  expiraEn: string | null
+  intentadoEn: string | null
+}
+
+interface FilaInvitacion {
+  estado: string
+  emailEnviado: boolean
+  emailResultado: string | null
+  emailMotivo: string | null
+  caducada: boolean
+  expiraEn: string
+  intentadoEn: string | null
 }
 
 /* ------------------------------------------------------------------ */
@@ -140,6 +169,32 @@ const SQL_ALERGIAS = `
   order by created_at asc, descripcion asc
 `
 
+/**
+ * El ULTIMO intento de invitacion, salga o no.
+ *
+ * `order by created_at desc limit 1` y no `where estado = 'pendiente'`:
+ * una invitacion que fallo sigue 'pendiente' en la base —el estado habla
+ * del enlace, no del correo— y una que caduco pasa a 'expirada'. Lo que
+ * la ficha necesita ensenar es «que paso la ultima vez que se intento», y
+ * filtrar por estado dejaria fuera justo los casos que hay que ver.
+ *
+ * Las tres columnas de envio son de la migracion 072: en invitaciones
+ * anteriores llegan null, y la ficha lo lee como «no consta».
+ */
+const SQL_INVITACION = `
+  select estado::text                         as estado,
+         email_enviado                        as "emailEnviado",
+         email_resultado                      as "emailResultado",
+         email_motivo                         as "emailMotivo",
+         (expira_en < now())                  as caducada,
+         to_char(expira_en at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as "expiraEn",
+         to_char(email_intentado_en at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as "intentadoEn"
+    from invitacion_paciente
+   where paciente_id = $1 and clinica_id = $2
+   order by created_at desc
+   limit 1
+`
+
 interface FilaDetalle {
   tieneCuenta: boolean
   id: string
@@ -182,9 +237,10 @@ export async function obtenerDetalle(
   const p = rows[0]
   if (!p) return null
 
-  const [diag, alerg] = await Promise.all([
+  const [diag, alerg, inv] = await Promise.all([
     ejecutor.query<{ descripcion: string }>(SQL_DIAGNOSTICOS, [pacienteId, tenantId]),
     ejecutor.query<{ descripcion: string }>(SQL_ALERGIAS, [pacienteId, tenantId]),
+    ejecutor.query<FilaInvitacion>(SQL_INVITACION, [pacienteId, tenantId]),
   ])
 
   return {
@@ -207,7 +263,47 @@ export async function obtenerDetalle(
     alergias: alerg.rows,
     nutricionista: p.nutricionista,
     baja: p.bajaFecha ? { motivo: p.bajaMotivo, fecha: p.bajaFecha } : null,
+    invitacion: estadoInvitacion(p.tieneCuenta, inv.rows[0]),
   }
+}
+
+/**
+ * Los cuatro estados que la ficha ensena, derivados en UN sitio.
+ *
+ * El orden importa y no es arbitrario:
+ *
+ * 1. **Con cuenta manda sobre todo lo demas.** Si el paciente ya entro,
+ *    da igual lo que diga la ultima fila de invitacion.
+ * 2. **Sin filas, «sin invitar».** Nunca se pulso el boton.
+ * 3. **El fallo manda sobre la caducidad.** Una invitacion cuyo correo no
+ *    salio y ademas caduco se ensena como fallida: lo accionable es que
+ *    nadie la recibio, no que se le paso el plazo a un enlace que el
+ *    paciente nunca vio.
+ *
+ * `emailResultado` null son invitaciones anteriores a la 072: no se sabe
+ * que paso, y decir «enviada» por no saberlo seria exactamente la mentira
+ * que esta rebanada viene a quitar. Se cae a `email_enviado`, que es el
+ * unico dato que esas filas si tienen.
+ */
+function estadoInvitacion(
+  tieneCuenta: boolean,
+  fila: FilaInvitacion | undefined,
+): EstadoInvitacion {
+  if (tieneCuenta) return { estado: 'aceptada', motivo: null, expiraEn: null, intentadoEn: null }
+  if (!fila) return { estado: 'sin_invitar', motivo: null, expiraEn: null, intentadoEn: null }
+
+  const comun = {
+    motivo: fila.emailMotivo,
+    expiraEn: fila.expiraEn,
+    intentadoEn: fila.intentadoEn,
+  }
+
+  if (fila.estado === 'aceptada') return { ...comun, estado: 'aceptada', motivo: null }
+
+  const salio = fila.emailResultado === null ? fila.emailEnviado : fila.emailResultado === 'enviado'
+  if (!salio) return { ...comun, estado: 'fallo' }
+  if (fila.estado === 'expirada' || fila.caducada) return { ...comun, estado: 'caducada' }
+  return { ...comun, estado: 'enviada', motivo: null }
 }
 
 /* ------------------------------------------------------------------ */

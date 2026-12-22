@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "verificar:avatar": "node verificacion/verificar-avatar.mjs",
+    "verificar:avatar-categorias": "node verificacion/verificar-avatar-categorias.mjs",
+    "verificar:plan-visual": "node verificacion/verificar-plan-visual.mjs",
     "verificar:metas-paciente": "node verificacion/verificar-metas-paciente.mjs"
   },
   "dependencies": {

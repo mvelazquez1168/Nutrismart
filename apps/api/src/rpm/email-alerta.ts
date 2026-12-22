@@ -10,21 +10,18 @@
  * Igual que en las Rebanadas 17 y 21: un fallo de correo no detiene
  * nada, y aquí menos, que corre dentro de un temporizador.
  */
-import { Resend } from 'resend'
 import { pool } from '../db.js'
-import { config } from '../config.js'
+import { correoConfigurado, enviarCorreo } from '../email/enviar.js'
+import { esc } from '../email/layout.js'
 
-const cliente = config.resend ? new Resend(config.resend.apiKey) : null
-
-export const correoConfigurado = (): boolean => cliente !== null
-
-function esc(t: string): string {
-  return t
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
+/*
+ * Pasa por `email/enviar.ts` y ya no construye su propio Resend — R59.
+ *
+ * Igual que `equipo/email.ts`: se había quedado fuera de la unificación
+ * de R54, y por eso esquivaba la comprobación del remitente de cajón de
+ * arena que explica por qué no salían los correos en producción.
+ */
+export { correoConfigurado }
 
 interface Pendiente {
   id: string
@@ -75,32 +72,28 @@ export async function enviarAlertasPendientes(): Promise<number> {
     const asunto = `Alerta de seguimiento · ${a.paciente}`
     const texto = `${a.paciente}\n\n${a.mensaje}\n\nEntra a NutriSmart para verlo en su expediente.`
 
-    if (!cliente) {
-      console.log(`[alertas] (sin Resend) para ${a.destinatario}: ${asunto} — ${a.mensaje}`)
-      enviados++
-      continue
-    }
-
-    try {
-      const r = await cliente.emails.send({
-        from: config.resend!.from,
-        to: a.destinatario,
-        subject: asunto,
-        text: texto,
-        html:
-          `<p><strong>${esc(a.paciente)}</strong></p>` +
-          `<p>${esc(a.mensaje)}</p>` +
-          `<p style="color:#6B7280;font-size:13px">Aviso automático de ${esc(a.clinica)}. ` +
-          `Entra a NutriSmart para verlo en su expediente.</p>`,
-      })
-      if (r.error) {
-        console.error(`[alertas] Resend rechazó el envío: ${r.error.message}`)
-      } else {
-        enviados++
-      }
-    } catch (e) {
-      console.error('[alertas] fallo al enviar:', e)
-    }
+    /*
+     * Solo cuenta lo que SALIÓ — R59.
+     *
+     * La rama «sin Resend» hacía `enviados++`, así que el servidor
+     * registraba «6 alertas enviadas» en un entorno donde no salió ni
+     * una. Es el mismo defecto que el de la invitación del paciente: un
+     * fallo contado como acierto, que es peor que un fallo a secas
+     * porque nadie va a mirarlo. El aviso por consola lo sigue dando
+     * `enviarCorreo` cuando no hay clave; lo que ya no hace es sumar.
+     */
+    const resultado = await enviarCorreo({
+      para: a.destinatario,
+      asunto,
+      texto,
+      html:
+        `<p><strong>${esc(a.paciente)}</strong></p>` +
+        `<p>${esc(a.mensaje)}</p>` +
+        `<p style="color:#6B7280;font-size:13px">Aviso automático de ${esc(a.clinica)}. ` +
+        `Entra a NutriSmart para verlo en su expediente.</p>`,
+      tipo: 'alerta-seguimiento',
+    })
+    if (resultado === 'enviado') enviados++
   }
 
   return enviados

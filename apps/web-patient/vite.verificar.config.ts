@@ -24,20 +24,36 @@ export default defineConfig({
   root: r('./verificacion'),
   plugins: [react()],
   /*
-   * El arnés de «Hacia tus metas» SÍ sustituye módulos — R59.
+   * La carpeta publica de la APLICACION, no la del arnes — R59.
    *
-   * El del avatar no necesitaba ninguno: se dibuja entero en el navegador.
-   * «Mi progreso», en cambio, pide a la API y pasa por Keycloak, y nada de
-   * eso existe en una página suelta. Lo que se mide es lo que pinta con una
-   * respuesta dada, así que la respuesta la da el stub.
+   * Con `root` apuntando a `verificacion/`, Vite busca los archivos estaticos
+   * en `verificacion/public/`, que no existe. Las ilustraciones de los grupos
+   * viven en `public/grupos/` y se piden como `/grupos/x.svg`: sin esto, las
+   * diez daban 404 y el arnes media una pantalla sin imagenes.
+   */
+  publicDir: r('./public'),
+  /*
+   * «Mi plan» y «Hacia tus metas» SI sustituyen modulos — R59.
    *
-   * Los alias NO afectan al arnés del avatar: aquellos módulos no importan
-   * `lib/api` ni `lib/keycloak`.
+   * El arnes del avatar no necesitaba ninguno: se dibuja entero en el
+   * navegador. Esas dos pantallas, en cambio, piden a la API, pasan por
+   * Keycloak y leen el perfil, y nada de eso existe en una pagina suelta. Lo
+   * que se mide es lo que pintan con una respuesta dada, asi que la respuesta
+   * la da el stub.
+   *
+   * `lib/api` apunta a UN solo stub, `stub-api.ts`, porque un alias resuelve
+   * un especificador a un archivo y las dos pantallas lo importan igual. Ese
+   * archivo no finge nada: solo reexporta los dos stubs que si lo hacen, uno
+   * por endpoint. Ahi esta explicado por que.
+   *
+   * Los alias NO afectan al arnes del avatar: aquellos modulos no importan
+   * `lib/api`, `lib/keycloak` ni `hooks/usePerfil`.
    */
   resolve: {
     alias: [
-      { find: /^\.\.\/lib\/api$/, replacement: r('./verificacion/stub-api-metas.ts') },
+      { find: /^\.\.\/lib\/api$/, replacement: r('./verificacion/stub-api.ts') },
       { find: /^\.\.\/lib\/keycloak$/, replacement: r('./verificacion/stub-keycloak.ts') },
+      { find: /^\.\.\/hooks\/usePerfil$/, replacement: r('./verificacion/stub-perfil.tsx') },
     ],
   },
   build: { outDir: r('./verificacion/dist'), emptyOutDir: true },

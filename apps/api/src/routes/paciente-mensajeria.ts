@@ -52,6 +52,50 @@ async function sinExpediente(sub: string) {
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
 
+/**
+ * Las porciones por grupo que el paciente tiene que ver — R59.
+ *
+ * `conclusion_valoracion.datos_calculadora` es un documento cerrado (migración
+ * 042) que guarda TODO el trabajo de la calculadora: fórmulas, gasto
+ * energético, método, disponibilidad energética. De ahí sale solo
+ * `listasIntercambio`, y de cada línea solo tres cosas: el grupo, sus
+ * porciones y la nota que escribió la nutricionista.
+ *
+ * Se filtra aquí y no en el cliente a propósito. Lo que no sale del servidor
+ * no puede acabar en una pantalla por accidente, y el resto del documento es
+ * trabajo interno del profesional.
+ *
+ * `porciones > 0` porque es lo que ya garantiza el saneado de
+ * `routes/conclusion.ts`: un grupo con cero porciones no está prescrito.
+ */
+function gruposDeCalculadora(datos: unknown): { grupo: string; porciones: number; nota: string | null }[] {
+  const d = datos as Record<string, unknown> | null
+  const lista = d?.['listasIntercambio']
+  if (!Array.isArray(lista)) return []
+  return lista
+    .map((l) => l as Record<string, unknown>)
+    .filter((l) => typeof l['grupo'] === 'string' && Number(l['porciones']) > 0)
+    .map((l) => ({
+      grupo: String(l['grupo']),
+      porciones: Number(l['porciones']),
+      // La nota es opcional y nace vacía: sin consejos por defecto.
+      nota: typeof l['nota'] === 'string' && l['nota'].trim() !== '' ? l['nota'].trim() : null,
+    }))
+}
+
+/**
+ * La meta calórica del documento de la calculadora.
+ *
+ * No es lo mismo que `kcal_prescritas`, que es la columna: la meta es lo que
+ * la calculadora propuso y las kcal son lo que se prescribió. Normalmente
+ * coinciden; cuando no, manda la columna, y por eso el cliente la prefiere.
+ */
+function metaCaloricaDe(datos: unknown): number | null {
+  const d = datos as Record<string, unknown> | null
+  const m = Number(d?.['metaCalorica'])
+  return Number.isFinite(m) && m > 0 ? m : null
+}
+
 export async function registerPacienteMensajeriaRoutes(app: FastifyInstance): Promise<void> {
   /* ================================================================ */
   /* PAC-03 · Mensajería                                               */
@@ -306,6 +350,8 @@ export async function registerPacienteMensajeriaRoutes(app: FastifyInstance): Pr
               cv.peso_objetivo,
               to_char(cv.fecha_objetivo_peso,'YYYY-MM-DD') as fecha_objetivo_peso,
               cv.objetivos, cv.recomendaciones,
+              -- R59: las porciones por grupo, para la vista «Mi plan».
+              cv.datos_calculadora,
               prof.nombre as profesional
          from conclusion_valoracion cv
          join consulta con on con.id = cv.consulta_id
@@ -324,6 +370,34 @@ export async function registerPacienteMensajeriaRoutes(app: FastifyInstance): Pr
         mensaje: 'Tu nutricionista todavía no ha cerrado una consulta con tu plan.',
       })
     }
+
+    /*
+     * El patrón diario y el ejemplo de menú del plan ACTIVO — R59.
+     *
+     * Va aparte de la conclusión porque vive en otra tabla y cuelga del
+     * PACIENTE, no de la consulta: `plan_alimentario` tiene un índice único
+     * parcial que garantiza un solo plan `activo` por paciente, así que no
+     * hace falta elegir.
+     *
+     * Las franjas sin nada escrito no viajan: una fila vacía en la tabla del
+     * paciente es una fila que ocupa sitio y no dice nada. El orden lo da el
+     * enum `tiempo_comida_plan`, que está declarado en orden cronológico
+     * justo para esto (migración 041).
+     */
+    const { rows: comidasRows } = await pool.query(
+      `select pc.tipo_comida::text as tipo_comida, pc.patron, pc.ejemplo_menu
+         from plan_comida pc
+         join plan_alimentario pa on pa.id = pc.plan_id
+        where pa.clinica_id = $1 and pa.paciente_id = $2 and pa.estado = 'activo'
+          and (coalesce(btrim(pc.patron), '') <> '' or coalesce(btrim(pc.ejemplo_menu), '') <> '')
+        order by pc.tipo_comida`,
+      [pac.clinica_id, pac.id],
+    )
+    const comidas = comidasRows.map((c) => ({
+      tipoComida: c['tipo_comida'],
+      patron: c['patron'],
+      ejemploMenu: c['ejemplo_menu'],
+    }))
 
     const { rows: registros } = await pool.query(
       `select acuerdo_index, acuerdo_texto, cumplido, nota_paciente,
@@ -387,6 +461,23 @@ export async function registerPacienteMensajeriaRoutes(app: FastifyInstance): Pr
         objetivos: p['objetivos'],
         recomendaciones: (p['recomendaciones'] ?? []) as string[],
         acuerdos,
+        /*
+         * «Mi plan»: las porciones por grupo y el patrón diario — R59.
+         *
+         * Hasta ahora el paciente NO veía nada de esto. Las porciones viven
+         * en `conclusion_valoracion.datos_calculadora` y el patrón en
+         * `plan_alimentario`/`plan_comida`, y **ninguna ruta `/api/paciente/*`
+         * las consultaba**: el plan alimentario era invisible para quien tiene
+         * que seguirlo.
+         *
+         * Se manda solo lo que el paciente necesita para comer: el grupo, sus
+         * porciones y la nota de su nutricionista. El resto del documento de
+         * la calculadora —fórmulas, gasto energético, método— es trabajo
+         * interno del profesional y se queda donde está.
+         */
+        gruposAlimentos: gruposDeCalculadora(p['datos_calculadora']),
+        metaCalorica: metaCaloricaDe(p['datos_calculadora']),
+        comidas,
       },
     })
   })

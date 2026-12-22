@@ -22,6 +22,9 @@
     "verificar:busqueda": "tsx src/dietetico/verificar-busqueda.ts",
     "verificar:metricas": "tsx src/dietetico/verificar-metricas.ts",
     "verificar:idioma": "tsx src/dietetico/verificar-idioma.ts",
+    "verificar:consumo-usual": "tsx verificacion/verificar-consumo-usual.ts",
+    "verificar:bienestar-alcance": "tsx verificacion/verificar-bienestar-alcance.ts",
+    "verificar:invitacion": "tsx verificacion/verificar-invitacion.ts",
     "verificar:metas": "tsx verificacion/verificar-metas.ts"
   },
   "dependencies": {

@@ -10,6 +10,15 @@
 @import '@nutrismart/design-system/tokens.css';
 
 /*
+ * Base de campos y filas de formulario, compartida con la app del
+ * paciente. Va DESPUES de los tokens y antes de `@tailwind base`:
+ * preflight no toca el ancho ni el alto de los controles, asi que no
+ * pisa nada de esto, y ponerlo aqui deja la regla fuera del alcance de
+ * las utilidades, que es donde tiene que estar una base.
+ */
+@import '@nutrismart/design-system/formularios.css';
+
+/*
  * Color de acento del white-label (CLI-06).
  *
  * --primary* y --ring NO se declaran aqui: ya vienen de tokens.css y

@@ -9,24 +9,24 @@
  * Sin `RESEND_API_KEY` el aviso sale por consola y el proceso sigue,
  * como en las Rebanadas 17, 21 y 27.
  */
-import { Resend } from 'resend'
-import { config } from '../config.js'
+import { enviarCorreo, type ResultadoEnvio } from '../email/enviar.js'
+import { esc } from '../email/layout.js'
 
-const cliente = config.resend ? new Resend(config.resend.apiKey) : null
-
-function esc(t: string): string {
-  return t
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
+/**
+ * Pasa por `email/enviar.ts` y ya no construye su propio Resend — R59.
+ *
+ * El módulo de envío dice de sí mismo que es «el único sitio que habla
+ * con Resend», y este se había quedado fuera de esa unificación junto con
+ * `rpm/email-alerta.ts`. No era cosmético: la comprobación del remitente
+ * de cajón de arena —la que explica por qué no llegó el correo de
+ * invitación en producción— vive ahí, así que este envío la esquivaba y
+ * habría fallado con el mensaje genérico del proveedor.
+ */
 export async function enviarBienvenidaProfesional(datos: {
   nombre: string
   correo: string
   clinica: string
-}): Promise<void> {
+}): Promise<ResultadoEnvio> {
   const asunto = `Te han dado de alta en ${datos.clinica}`
   const texto =
     `Hola ${datos.nombre}:\n\n` +
@@ -34,25 +34,15 @@ export async function enviarBienvenidaProfesional(datos: {
     `Todavía te falta la cuenta de acceso: pídesela al administrador de tu clínica. ` +
     `Cuando entres por primera vez con ella, tu usuario quedará vinculado a esta ficha.\n`
 
-  if (!cliente) {
-    console.log(`[equipo] (sin Resend) para ${datos.correo}: ${asunto}`)
-    return
-  }
-
-  try {
-    const r = await cliente.emails.send({
-      from: config.resend!.from,
-      to: datos.correo,
-      subject: asunto,
-      text: texto,
-      html:
-        `<p>Hola <strong>${esc(datos.nombre)}</strong>:</p>` +
-        `<p>Te han dado de alta como profesional en <strong>${esc(datos.clinica)}</strong>, dentro de NutriSmart.</p>` +
-        `<p>Todavía te falta la cuenta de acceso: pídesela al administrador de tu clínica. ` +
-        `Cuando entres por primera vez con ella, tu usuario quedará vinculado a esta ficha.</p>`,
-    })
-    if (r.error) console.error(`[equipo] Resend rechazó el envío: ${r.error.message}`)
-  } catch (e) {
-    console.error('[equipo] fallo al enviar la bienvenida:', e)
-  }
+  return enviarCorreo({
+    para: datos.correo,
+    asunto,
+    texto,
+    html:
+      `<p>Hola <strong>${esc(datos.nombre)}</strong>:</p>` +
+      `<p>Te han dado de alta como profesional en <strong>${esc(datos.clinica)}</strong>, dentro de NutriSmart.</p>` +
+      `<p>Todavía te falta la cuenta de acceso: pídesela al administrador de tu clínica. ` +
+      `Cuando entres por primera vez con ella, tu usuario quedará vinculado a esta ficha.</p>`,
+    tipo: 'bienvenida-profesional',
+  })
 }

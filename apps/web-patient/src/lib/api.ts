@@ -196,6 +196,29 @@ export interface PlanPaciente {
   /** Lo que el profesional indicó hacer. Es el «plan prescrito». */
   recomendaciones: string[]
   acuerdos: AcuerdoPaciente[]
+  /**
+   * Los grupos de alimentos con sus porciones — R59.
+   *
+   * Salen de `conclusion_valoracion.datos_calculadora`, y **hasta ahora no
+   * viajaban al paciente**: tenía un plan con calorías y macros y ninguna
+   * forma de saber cuántas frutas le tocaban.
+   *
+   * `nota` es opcional y la escribe la nutricionista. `null` significa que no
+   * escribió nada — no hay consejos de fábrica.
+   */
+  gruposAlimentos: { grupo: string; porciones: number; nota: string | null }[]
+  /** La meta calórica de la calculadora. `kcal` manda si las dos existen. */
+  metaCalorica: number | null
+  /**
+   * El patrón diario y el ejemplo de menú del plan ACTIVO — R59.
+   *
+   * De `plan_alimentario`/`plan_comida`, que tampoco viajaban: el plan
+   * alimentario era invisible para quien tiene que seguirlo.
+   *
+   * Solo las franjas con algo escrito, en orden cronológico — lo da el enum
+   * `tiempo_comida_plan` de la migración 041.
+   */
+  comidas: { tipoComida: string; patron: string | null; ejemploMenu: string | null }[]
 }
 
 export function getPlan(): Promise<{ plan: PlanPaciente | null; mensaje?: string }> {

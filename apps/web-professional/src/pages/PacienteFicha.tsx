@@ -406,6 +406,7 @@ export function PacienteFicha() {
                   pacienteId={p.id}
                   tieneCuenta={p.tieneCuenta}
                   correo={p.correo}
+                  invitacion={p.invitacion}
                 />
               </div>
             </section>
