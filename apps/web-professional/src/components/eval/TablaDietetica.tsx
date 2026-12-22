@@ -465,7 +465,16 @@ export function TablaDietetica({
           <thead>
             <tr className="border-b border-border bg-surface-2 text-left">
               <th className="w-36 px-3 py-2 font-semibold text-ink">Tiempo de comida</th>
-              <th className="w-24 px-3 py-2 font-semibold text-ink">Hora</th>
+              {/*
+                `w-28` y no `w-24` como las columnas numéricas — R59.
+
+                En 96 px, el `input[type=time]` de esta columna recortaba su
+                propio valor: con «06:30» guardado se leía «06:3». Medido en
+                WebKit a 390 px con `verificar:campos`, que falla si vuelve a
+                pasar. Un widget de hora necesita más sitio que un número de
+                tres cifras porque pinta dos campos y un separador.
+              */}
+              <th className="w-28 px-3 py-2 font-semibold text-ink">Hora</th>
               <th className="min-w-56 px-3 py-2 font-semibold text-ink">Alimentos consumidos</th>
               {CAMPOS.map((c) => (
                 <th key={c.campo} className="w-24 px-2 py-2 text-right font-semibold text-ink">
@@ -486,14 +495,24 @@ export function TablaDietetica({
                   <td className="w-36 bg-surface-2 px-3 py-2 font-medium text-ink">
                     {tiempo?.etiqueta}
                   </td>
-                  <td className="w-24 px-2 py-2">
+                  <td className="w-28 px-2 py-2">
                     <input
                       type="time"
                       value={f.hora ?? ''}
                       disabled={readOnly}
                       onChange={(e) => editar(i, 'hora', e.target.value)}
                       aria-label={`Hora de ${tiempo?.etiqueta}`}
-                      className={CTRL}
+                      /*
+                       * El ancho mínimo va en el CAMPO, no en la columna.
+                       *
+                       * `w-28` en el `<th>` es solo una sugerencia: la tabla
+                       * va dentro de un `overflow-x-auto` con `min-w-full` y
+                       * el algoritmo de tablas comprime las columnas para
+                       * que quepa. Con el mínimo en el campo, la columna no
+                       * puede bajar de ahí y la tabla se desplaza, que es lo
+                       * que ya hace y para lo que está el contenedor.
+                       */
+                      className={`${CTRL} min-w-[6.5rem]`}
                     />
                   </td>
                   <td className="px-2 py-2">
@@ -540,9 +559,6 @@ export function TablaDietetica({
                             backgroundColor:
                               'color-mix(in srgb, var(--status-alert) 12%, transparent)',
                           }}
-                          title={`No encontrado en la lista de intercambios: ${noEncontrados.join(
-                            ', ',
-                          )}. Ajusta los valores manualmente.`}
                         >
                           <span aria-hidden="true">⚠</span>
                           {noEncontrados.length === 1
@@ -561,6 +577,27 @@ export function TablaDietetica({
                         </button>
                       )}
                     </div>
+
+                    {/*
+                      Qué alimentos faltaron, a la vista y no en un tooltip.
+                      Estaba en el `title` del ⚠ de arriba: para saber qué
+                      corregir había que pasar el ratón por encima y
+                      recordarlo, y en una tableta no hay hover que valga.
+                      El badge dice cuántos; esto, cuáles.
+
+                      Sale de la MISMA `noEncontrados` que cuenta el badge,
+                      no de una copia filtrada: es lo que hace imposible que
+                      el número y la lista discrepen.
+                    */}
+                    {noEncontrados.length > 0 && (
+                      <p
+                        className="mt-1 break-words text-xs"
+                        style={{ color: 'var(--status-alert)' }}
+                      >
+                        No encontrado en la lista de intercambios:{' '}
+                        {noEncontrados.join(', ')}. Ajusta los valores manualmente.
+                      </p>
+                    )}
 
                     {/* El fallo, junto al botón que lo provocó. Al pie de la
                         página no se ve: la tabla tiene seis filas (R46). */}

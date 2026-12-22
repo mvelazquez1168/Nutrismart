@@ -15,30 +15,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, apiGet } from '../api/client'
 import { AlertasPaciente } from '../components/rpm/AlertasPaciente'
+import {
+  ESTADO_BIENESTAR,
+  PartesBienestar,
+  SINTOMA,
+} from '../components/rpm/PartesBienestar'
 
-const ESTADO_BIENESTAR: Record<number, { texto: string; token: string }> = {
-  1: { texto: 'Muy mal', token: '--status-critical' },
-  2: { texto: 'Mal', token: '--status-serious' },
-  3: { texto: 'Regular', token: '--status-alert' },
-  4: { texto: 'Bien', token: '--status-normal' },
-  5: { texto: 'Excelente', token: '--status-normal' },
-}
-
-const SINTOMA: Record<string, string> = {
-  dolor_cabeza: 'Dolor de cabeza',
-  fatiga: 'Cansancio',
-  insomnio: 'Insomnio',
-  ansiedad: 'Ansiedad',
-  estres: 'Estrés',
-  hinchazon: 'Hinchazón',
-  estrenimiento: 'Estreñimiento',
-  diarrea: 'Diarrea',
-  acidez: 'Acidez',
-  nauseas: 'Náuseas',
-  antojos: 'Antojos',
-  mareo: 'Mareo',
-  dolor_muscular: 'Dolor muscular',
-}
+/*
+ * Los catálogos de ánimo y síntomas se mudaron a `components/rpm/
+ * PartesBienestar.tsx` — R59.
+ *
+ * Hacen falta también en la ficha del paciente, y una página no es sitio
+ * del que importar. Se exportan desde el componente que los usa.
+ */
 
 interface Lectura {
   valor: number | null
@@ -62,6 +51,13 @@ interface FilaRpm {
 interface Detalle {
   paciente: { id: string; nombre: string }
   meses: number
+  /**
+   * Los interruptores de la app del paciente — R59.
+   *
+   * Hacen falta para distinguir «no se ha pesado» de «no tiene dónde
+   * pesarse». Ver la nota de la tarjeta «Peso en casa».
+   */
+  modulos: { panelMacros: boolean; diario: boolean; pesoInicio: boolean }
   metricas: {
     tipo: string
     valor: number | null
@@ -70,7 +66,14 @@ interface Detalle {
     unidad: string
     medidoEn: string
   }[]
-  bienestar: { fecha: string; estado: number; sintomas: string[]; nota: string | null }[]
+  bienestar: {
+    fecha: string
+    estado: number
+    sintomas: string[]
+    nota: string | null
+    /** Cuándo quedó como quedó el parte de ese día. */
+    actualizadoEn: string
+  }[]
   sintomasFrecuentes: { sintoma: string; veces: number }[]
   medidas: { fecha: string; cinturaCm: number | null; caderaCm: number | null }[]
   diario: { fecha: string; kcal: number | null; comidas: number; comidasConKcal: number }[]
@@ -311,10 +314,42 @@ function PanelDetalle({ id, onCerrar }: { id: string; onCerrar: () => void }) {
                   </ul>
                 </>
               )}
+
+              {/*
+                Y lo que DIJO, parte por parte — R59.
+
+                La barra de arriba resume treinta días en treinta rayas y
+                los síntomas frecuentes los cuentan; ninguna de las dos
+                cosas enseña la nota que el paciente escribió, que es la
+                única que viene con sus palabras. Se guardaba desde la
+                migración 029 y no se pintaba en ninguna parte.
+              */}
+              <div className="mt-4 border-t border-border pt-3">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                  Lo que ha apuntado
+                </p>
+                <PartesBienestar partes={datos.bienestar} />
+              </div>
             </>
           )}
         </section>
 
+        {/*
+          «Peso en casa» solo cuando el paciente TIENE dónde pesarse — R59.
+
+          El peso salió de «Apuntar» en la ola 1 (`c5ea730`) y hoy se captura
+          en un único sitio: la tarjeta «Tu peso» de Inicio, que el
+          profesional enciende o apaga por paciente (`mostrar_peso_inicio`,
+          migración 068). Con el módulo apagado, esta tarjeta decía «sin
+          registros» para siempre, sin forma de distinguir «no se ha pesado»
+          —que se recuerda en consulta— de «no tiene dónde pesarse» —que se
+          arregla encendiendo el módulo—.
+
+          Se enseña si el módulo está encendido O si hay registros en el
+          periodo: los datos viejos de un paciente al que luego se le apagó
+          el módulo son datos reales y esconderlos sería perderlos de vista.
+        */}
+        {(datos.modulos.pesoInicio || pesos.length > 0) && (
         <section className="rounded-lg border border-border bg-surface p-5 shadow-sm">
           <h3 className="mb-1 font-semibold text-ink">Peso en casa</h3>
           <p className="mb-3 text-xs text-muted">
@@ -336,6 +371,7 @@ function PanelDetalle({ id, onCerrar }: { id: string; onCerrar: () => void }) {
             </>
           )}
         </section>
+        )}
 
         {/* Presión arterial — R48. Las dos cifras juntas y en ese orden:
             separadas dejan de ser una presión. */}
@@ -403,30 +439,54 @@ function PanelDetalle({ id, onCerrar }: { id: string; onCerrar: () => void }) {
           )}
         </section>
 
-        <section className="rounded-lg border border-border bg-surface p-5 shadow-sm">
-          <h3 className="mb-3 font-semibold text-ink">Medidas que se toma en casa</h3>
-          {datos.medidas.length === 0 ? (
-            <p className="text-sm text-muted">Sin medidas en este periodo.</p>
-          ) : (
+        {/*
+          «Medidas que se toma en casa» solo si HAY medidas — R59.
+
+          El paciente ya no puede tomarlas: la pantalla «Cuerpo» de su
+          aplicación desapareció en la ola 1 (`c5ea730`) y hoy no hay ningún
+          sitio desde el que apuntarlas. La tarjeta decía «sin medidas en
+          este periodo» a todo el mundo, para siempre, prometiendo unos
+          datos que nadie puede capturar.
+
+          No se borra, se condiciona. `registro_medida_corporal` sigue en la
+          base (migración 030) con lo que los pacientes apuntaron antes, y
+          esos sí son datos reales: con ellos, la tarjeta aparece. Sin ellos,
+          no ocupa sitio.
+
+          Al no renderizarla, la rejilla —`md:grid-cols-2`, sin `col-span` ni
+          `order`— recoloca sola las demás. Lo que dejaría hueco sería pintar
+          la sección vacía.
+        */}
+        {datos.medidas.length > 0 && (
+          <section className="rounded-lg border border-border bg-surface p-5 shadow-sm">
+            <h3 className="mb-1 font-semibold text-ink">Medidas que se toma en casa</h3>
+            {/* Lo que son: historia, no seguimiento. Sin este aviso, la
+                tarjeta invita a esperar medidas nuevas que no van a llegar. */}
+            <p className="mb-3 text-xs text-muted">
+              Las apuntó el paciente cuando su aplicación lo permitía. Hoy ya no se capturan.
+            </p>
             <ul className="divide-y divide-border text-sm">
-              {datos.medidas.slice(-6).reverse().map((m) => (
-                <li key={m.fecha} className="flex justify-between gap-2 py-1.5">
-                  <span className="text-muted">
-                    {new Date(`${m.fecha}T12:00:00`).toLocaleDateString('es-CR', {
-                      day: 'numeric',
-                      month: 'short',
-                    })}
-                  </span>
-                  <span className="tabular-nums text-ink">
-                    {m.cinturaCm !== null && `cintura ${m.cinturaCm} cm`}
-                    {m.cinturaCm !== null && m.caderaCm !== null && ' · '}
-                    {m.caderaCm !== null && `cadera ${m.caderaCm} cm`}
-                  </span>
-                </li>
-              ))}
+              {datos.medidas
+                .slice(-6)
+                .reverse()
+                .map((m) => (
+                  <li key={m.fecha} className="flex justify-between gap-2 py-1.5">
+                    <span className="text-muted">
+                      {new Date(`${m.fecha}T12:00:00`).toLocaleDateString('es-CR', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </span>
+                    <span className="tabular-nums text-ink">
+                      {m.cinturaCm !== null && `cintura ${m.cinturaCm} cm`}
+                      {m.cinturaCm !== null && m.caderaCm !== null && ' · '}
+                      {m.caderaCm !== null && `cadera ${m.caderaCm} cm`}
+                    </span>
+                  </li>
+                ))}
             </ul>
-          )}
-        </section>
+          </section>
+        )}
 
         <section className="rounded-lg border border-border bg-surface p-5 shadow-sm">
           <h3 className="mb-3 font-semibold text-ink">Días que ha apuntado comidas</h3>

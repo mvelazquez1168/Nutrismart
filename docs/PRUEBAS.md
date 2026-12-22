@@ -6328,6 +6328,747 @@ Y una clase que nunca había hecho nada: la rejilla del editor llevaba `xs:grid-
 
 ---
 
+# R59 · Hotfix — «sin equivalencia» decía cuántos y no cuáles
+
+## El defecto
+
+En **Evaluación Dietética → Consumo usual → «Alimentos consumidos»**, después de
+analizar, la fila enseñaba «4 alimentos clasificados», «1 alimento sin
+equivalencia» y el botón «↻ Re-analizar» — y **no decía qué alimento faltó**.
+
+Los nombres sí viajaban: estaban en el atributo `title` de la insignia ⚠, es
+decir, en un *tooltip*. En el iPad, que es donde se pasa la consulta, no hay
+puntero que se quede quieto encima de nada: el dato existía y era inalcanzable.
+
+## Qué commit lo rompió: ninguno
+
+No hay una regresión que revertir. La lista **nunca estuvo en `main`**:
+
+- `fa2bd5f` introdujo la insignia con los nombres en el `title`. Así nació.
+- `c690eab`, en la rama **`r57-retoques`**, quitó el `title` y puso la lista a la
+  vista. Ese commit **no es ancestro de `main`** (`git merge-base --is-ancestor`
+  lo niega; `git branch --contains` solo lo encuentra en `r57-retoques` y en su
+  copia de `origin`).
+
+Su propio mensaje explica el porqué: *«Trabajo que estaba sin commitear en el
+árbol. Se guarda en su propia rama para que no entre en ningún PR del lote
+r58.»* Es decir, la lista existió en el **árbol de trabajo** desde el que se
+construyó alguna imagen, y no en la rama que se publica. Por eso se vio antes y
+dejó de verse: no se borró nada, se desplegó por fin lo que `main` decía.
+
+Este hotfix **restaura literalmente** ese hunk de `c690eab` —sin inventar
+comportamiento— y le añade el `break-words` que pide la columna estrecha del
+celular.
+
+## Alcance: las dos pestañas, no solo la que se reportó
+
+`TablaDietetica.tsx` es **el mismo componente** para «Consumo usual» y para
+«Recordatorio de 24 horas» (`TabsDietetico.tsx:241` y `:244`, mismo componente y
+distinto `tipo`). El fallo estaba en los dos y el arreglo entra en los dos.
+
+**«Frecuencia de consumo» NO está afectada**: la pinta `FormFrecuenciaConsumo`,
+que no tiene análisis de IA ni `ai_no_encontrado`.
+
+**Sin API y sin migraciones.** `ai_no_encontrado` ya viajaba en la respuesta y ya
+se persistía (`routes/registroDietetico.ts`). Solo cambia la app profesional.
+
+## Acciones por alimento: no existían
+
+El reporte pedía «las mismas acciones por alimento que tenía antes». El
+historial dice que **nunca hubo ninguna**: ni en `fa2bd5f` (tooltip) ni en
+`c690eab` (párrafo). La corrección se hace en las cuatro casillas numéricas de
+la misma fila, que ya son editables (R41, R50). No se inventa un botón que no
+existió.
+
+## `verificar:sin-equivalencia` — en WebKit y en Chromium
+
+```
+npm run verificar:sin-equivalencia -w @nutrismart/web-professional
+```
+
+Levanta Vite solo, monta el componente **real** (`TablaDietetica`, las dos
+pestañas, una debajo de la otra) con `api/registroDietetico` y el aviso de
+cambios sin guardar sustituidos, y sale con código 1 si algo falla.
+
+**Pasa entera**: 6 combinaciones (2 motores × 3 pantallas), 33 comprobaciones
+cada una.
+
+- **Motores**: **WebKit** *y* Chromium. El fallo era «no se ve» en un iPad;
+  comprobarlo solo en Chromium no comprueba nada. Contexto con `hasTouch`,
+  que es lo que invalidaba el tooltip.
+- **Pantallas**: iPad horizontal 1180×820, iPad vertical 820×1180, celular 390×844.
+
+Lo que se exige en cada una:
+
+1. **Sin analizar no hay ni insignia ni lista** — no se inventa un aviso.
+2. Tras «Analizar IA», para **cada** tiempo de comida con alimentos sin
+   equivalencia: la insignia aparece, **el párrafo existe y es visible de
+   verdad** (se mide su caja y su `computedStyle`, no basta con que esté en el
+   DOM).
+3. **Se listan todos los nombres, tal como se interpretaron** — con tildes,
+   espacios y mayúsculas: «pizza con piña», «marañón tostado», «Café de olla».
+4. **El número de la insignia y los listados coinciden.**
+5. La lista **solo** trae los que faltaron, no los clasificados.
+6. La página **no se desplaza en horizontal** en ninguna de las tres pantallas.
+
+### La invariante, y por qué no es una lista escrita a mano
+
+El arnés no compara contra nombres fijos: lee **lo que el servidor reportó**
+(`window.__ANALISIS__`, que publica el stub) y exige que cada uno aparezca en la
+fila. Con una lista fija, la prueba seguiría en verde el día que la pantalla
+liste cuatro de cinco. Así formula lo que pedía el reporte: *si el análisis
+reporta alimentos sin equivalencia y la pantalla no los lista, esto falla*.
+
+### Se comprobó que el arnés falla sin el arreglo
+
+No basta con que pase. Se revirtió `TablaDietetica.tsx` al estado de `bacc6eb` y
+se volvió a correr: **16 comprobaciones en rojo por motor y pantalla**, con el
+mensaje exacto —`se listan los 3 nombres tal como se interpretaron — faltan:
+pizza con piña | marañón tostado | Café de olla`— y `la insignia dice 3 y se
+listan 0`. Después se restauró el arreglo y volvió a verde.
+
+## Lo demás
+
+- `tsc --noEmit` de la app profesional: limpio.
+- `vite build` de la app profesional: limpio.
+- Capturas antes/después de los dos motores y las tres pantallas, en la carpeta
+  temporal que imprime el arnés al terminar.
+
+## Un defecto ajeno que destaparon las capturas
+
+En WebKit a 390 px, el `input[type=time]` de la columna «Hora» **recorta su
+propio valor**: con `06:30` guardado se lee `06:3`. Es la misma familia de
+fallos que los traslapes de campos reportados en el iPad, y **no se toca aquí**:
+va en la rama de formularios, que es la que lleva la regla compartida de campos.
+# R59 · Etiquetas de una palabra y campos que no se montan unos sobre otros
+
+Dos encargos en una rebanada porque tocan lo mismo: formularios de la app
+profesional, verificados con el mismo arnés.
+
+## Parte A · Cada alergia es una palabra, no una frase
+
+### El defecto
+
+En «Alergias e intolerancias», escribir o pegar `Ajo Cebolla Gluten Picante
+Pimienta` dejaba **una** etiqueta con las cinco palabras.
+
+### Qué se cambió
+
+`ChipsInput` gana el modo `unaPalabra`, que **solo** usa Alergias:
+
+- Separan el **espacio, la coma, el punto y coma y el salto de línea** (`/[\s,;]+/`,
+  que incluye además tabulador y espacio duro).
+- **Pegar** crea tantas etiquetas como palabras, la última incluida.
+- Repetidas sin mayúsculas **ni acentos** (`normalize('NFD')` + `\p{Mn}`): «Ají»,
+  «aji», «AJÍ» y «ají» son una sola. Se agregan **en bloque**, porque comparar una
+  a una contra la prop dejaría entrar «Ajo Ajo» dos veces.
+- **Diagnósticos NO lleva el modo** y conserva su comparación de siempre:
+  «Diabetes tipo 2» sigue siendo una etiqueta de tres palabras.
+
+### El corte vive en `onChange`, no en `onKeyDown`
+
+Es la decisión que hace que esto funcione en el iPad. El teclado en pantalla de
+iOS entrega la escritura como **composición**: el `keydown` llega con
+`key: "Unidentified"` (keyCode 229) y el carácter real solo aparece en el valor
+del campo. Cortando al pulsar la tecla, el campo funcionaba con teclado físico y
+**no hacía nada en la tableta**, que es donde se pasa la consulta.
+
+En `onKeyDown` queda solo lo que no produce carácter: **Enter** y **Retroceso**.
+
+`onPaste` sí tiene manejador propio: un pegado no termina en separador, así que
+por el camino de `onChange` la última palabra se quedaría de borrador y serían
+cuatro etiquetas y un texto suelto.
+
+### Otros campos de etiquetas que existen
+
+**Solo «Diagnósticos»**, en el mismo modal. `ChipsInput` no se usa en ningún otro
+sitio y la app del paciente no tiene campos de etiquetas. No se tocó.
+
+### Los datos ya guardados no se tocan
+
+La regla manda al **añadir**, no al mostrar. Una alergia guardada antes como
+frase —«Penicilina en jarabe»— se sigue viendo entera al reabrir la ficha y se
+quita con su «x» como cualquier otra. Partirla al abrir sería reescribir el
+expediente de alguien sin que nadie lo pidiera. Comprobado (bloque 10).
+
+**Sin cambios de API y sin migraciones.**
+
+## Parte B · Ningún campo se monta sobre otro
+
+### Lo que se midió, y lo que NO se pudo medir
+
+**Hay que decirlo de entrada: el WebKit de Playwright no reproduce el defecto del
+iPad.** Comprobado a mano: un `input[type=date]` dentro de una caja de 120 px mide
+120 px y no se desborda; su ancho intrínseco libre es 152 px (Chromium: 116), pero
+atiende al `width` que se le da. El widget de **iOS Safari** es otro, y Playwright
+no lo trae.
+
+Consecuencia: **el arreglo NO se puede dar por verificado en Safari de iPad.** Lo
+que sí está verificado es que la regla no rompe nada en los dos motores
+disponibles, y que arregla un defecto de la misma familia que **sí** se reproduce.
+
+Los **tres formularios reportados salen limpios** en este WebKit: sin traslapes,
+sin desbordes de columna y sin recortes.
+
+### El defecto que sí se reproduce
+
+En la **tabla dietética**, la columna «Hora» (`input[type=time]` en 96 px)
+**recortaba su propio valor**: con `06:30` guardado se leía `06:3`. Es la otra
+cara del mismo problema — donde iOS no deja encoger el widget y lo monta sobre el
+vecino, el de escritorio sí lo encoge y corta lo que enseña. El dato está y el
+profesional no lo ve, que para una hora de toma de medicación es igual de malo.
+
+Arreglado: columna a `w-28` y **ancho mínimo en el campo** (`min-w-[6.5rem]`). El
+mínimo va en el campo y no en la columna porque `w-28` en un `<th>` es solo una
+sugerencia: la tabla vive en un `overflow-x-auto` con `min-w-full` y el algoritmo
+de tablas comprime las columnas para que quepan.
+
+### La regla compartida
+
+`packages/design-system/formularios.css`, exportado por el paquete e importado por
+el `index.css` de **las dos apps**. Va aparte de `tokens.css` porque aquél es la
+fuente de verdad de **color y forma** (CLAUDE.md) y esto es maquetación.
+
+Lo que hace:
+
+1. `input, select, textarea { min-width: 0 }` — un hijo de rejilla nace con
+   `min-width: auto`, que significa «no me encojas por debajo de mi contenido».
+   Para un widget nativo, que trae su propio ancho, es exactamente lo que lo saca
+   de su columna. `<Campo>` ya ponía `min-w-0` en su **envoltorio**; faltaba en el
+   control, que es donde estaba el problema.
+2. Normaliza el relleno y los márgenes de los pseudo-elementos internos
+   (`::-webkit-datetime-edit`, `::-webkit-date-and-time-value`) y alinea el valor a
+   la izquierda.
+3. **No** le quita la apariencia nativa: `appearance: none` dejaría el campo sin el
+   icono del calendario y, en el escritorio, pulsar sobre el texto ya no abriría el
+   selector. El control sigue siendo un `type=date` de verdad — el arnés lo
+   comprueba— y sigue abriendo el selector nativo del aparato.
+
+### Dos cosas que se probaron, hicieron daño y están escritas en el archivo
+
+Las dos por el mismo motivo, que conviene no volver a pisar: **`input[type='date']`
+es un selector de atributo y pesa lo mismo que una clase — (0,1,1) —, así que le
+GANA a cualquier utilidad de Tailwind, que es (0,1,0).** Una regla de base que gana
+a las utilidades deja de ser una base: pasa a ser un techo que los componentes no
+pueden levantar, y lo hace en silencio.
+
+- **`min-height: 0`** se comía el `min-h-10` de `CLASE_CONTROL`. Los campos de
+  fecha de los tres formularios pasaron de 40 px a 38 y quedaron descuadrados
+  respecto a sus vecinos — justo el defecto contrario del que se venía a arreglar.
+- **`min-width: 0` en el selector de fechas** se comía el `min-w-[6.5rem]` del
+  campo de hora: el `min-width` computado salía `0px` **teniendo la clase puesta**,
+  y el campo seguía recortando. Costó encontrarlo porque la clase estaba, la regla
+  de Tailwind estaba generada, y aun así perdía.
+
+El `min-width: 0` genérico sobre `input, select, textarea` sí es correcto:
+especificidad (0,0,1), hace lo suyo y **cede** ante cualquier utilidad.
+
+### Auditoría de fechas y filas de varias columnas
+
+- **App profesional**: 16 campos de fecha/hora en 13 archivos — `Agenda`,
+  `ModalRegla`, `TablaDietetica`, `FormR24h`, `FormFarmacologia`, `FormConclusion`,
+  `Tendencia`, `SnapshotModal`, `RegistrosPaciente`, `PacienteModal`,
+  `LaboratorioModal`, `CitaModal`. 61 filas de varias columnas, 107 usos de
+  `<Campo>`. **Afectada y corregida: la tabla dietética.** Las demás salen limpias
+  en los dos motores.
+- **App del paciente**: **un** campo de fecha, el selector de «Día» de
+  `Registros.tsx:249`. No está en rejilla: vive en un `flex … justify-between` con
+  su etiqueta, sin `w-full`, así que toma su ancho intrínseco y le sobra sitio. No
+  estaba afectado; recibe igualmente la regla compartida, que solo le añade la
+  capacidad de encogerse si algún día se le aprieta.
+
+## Comprobación
+
+```
+npm run verificar:etiquetas -w @nutrismart/web-professional
+npm run verificar:campos    -w @nutrismart/web-professional
+```
+
+Los dos montan los componentes **reales** con la red sustituida por stubs, en
+**WebKit y Chromium**, con `hasTouch`, en **iPad 1180×820, iPad 820×1180 y celular
+390×844**, con capturas.
+
+**`verificar:etiquetas`** — 10 bloques, verde en los dos motores:
+
+1. Escribir `ajo` + **Espacio**, `cebolla` + **Enter** → dos etiquetas.
+2. **Pegar** `Ajo Cebolla Gluten Picante Pimienta` → **cinco**, la última incluida.
+3. **Separadores mezclados**: `Maní,  Nuez;Camarón\nSoya\t Kiwi` → cinco, sin
+   etiquetas vacías entre dos separadores seguidos.
+4. **Repetidas**: `Ají aji AJÍ ají Piña pina` → **dos**, y gana la primera forma
+   escrita, con su acento.
+5. **Quitar**: retroceso con el campo vacío, la «x», y **«+ Ninguna»**.
+6. **Sin tocar una tecla** — `fill()` pone el valor y dispara `input` sin `keydown`,
+   igual que la composición del teclado táctil de iOS. Es el bloque que fallaría si
+   alguien devolviera la lógica a `onKeyDown`.
+7. **Diagnósticos no cambia**: «Diabetes tipo 2» sigue siendo una etiqueta.
+8. El **texto de ayuda** nombra la regla, el Espacio y conserva el aviso de
+   «Ninguna».
+9. **Guardar**: el formulario manda **cinco** alergias y ninguna lleva un espacio
+   dentro.
+10. **Reabrir**: vuelven las seis guardadas, y la que era **frase se ve entera** y
+    se puede quitar con su «x».
+
+**`verificar:campos`** — **168 comprobaciones** (2 motores × 4 pantallas × 3
+tamaños), verde. Mide **rectángulos**, no clases ni capturas:
+
+- ningún control se monta sobre otro (intersección de cajas, 1 px de tolerancia);
+- ninguno se sale de su columna;
+- la página no se desplaza en horizontal;
+- ninguno **recorta su propio valor** (`scrollWidth` vs `clientWidth`);
+- los campos de fecha **siguen siendo nativos** y miden lo mismo que los controles
+  **de su misma clase**.
+
+> Lo de «de su misma clase» no es un detalle. La primera versión comparaba contra
+> el alto más repetido de la pantalla y daba **falso positivo** en la tabla
+> dietética: el campo de hora lleva la clase `CTRL` (34 px) y las casillas
+> numéricas la clase `NUM` (30 px), más apretada **a propósito**. El campo medía
+> exactamente lo que su clase manda y aun así salía marcado.
+
+### Se comprobó que los arneses fallan sin el arreglo
+
+- **Etiquetas**: revirtiendo `ChipsInput.tsx` a `bacc6eb`, 8 comprobaciones en rojo
+  por motor, con el síntoma exacto del reporte — `dos etiquetas: ["ajo cebolla"]`.
+- **Campos**: antes del arreglo, `RECORTAN SU VALOR: «Hora de Desayuno» (faltan
+  9 px)` en WebKit a 390 px.
+
+Los dos volvieron a verde al restaurar.
+
+### Lo demás
+
+- `tsc --noEmit` y `vite build` de **las dos apps**: limpios.
+- `verificacion/arnes-vite.mjs`: el levantador de Vite, ahora en un solo sitio para
+  los arneses nuevos. Los tres viejos no se tocan.
+# R59 · «Color de cabello» del avatar: la causa real
+
+## La causa, en dos líneas
+
+**No es el iPad, ni el `#`, ni el nombre de la opción: Open Peeps no tiene color
+de cabello.** El editor mapeaba «Color de cabello» a `headContrastColor`, que es un
+color de **acento** usado por **10 de las 48 cabezas**; las otras 38 dibujan el pelo
+con un `fill` fijo, y la cabeza de fábrica (`short1`) es una de ellas.
+
+## Cómo se comprobó
+
+Ejecutando la librería, no leyéndola: se dibuja cada una de las 48 cabezas dos
+veces con colores opuestos (`2c1b18` y `ecdcbf`) y se comparan los dos SVG. Con 38
+de ellas salen **idénticos byte a byte**.
+
+Las **10 que sí reaccionan**: `bangs`, `cornrows`, `grayBun`, `grayMedium`,
+`grayShort`, `mediumBangs2`, `mohawk`, `mohawk2`, `noHair3`, `short4`.
+
+Las tres hipótesis del reporte quedan **descartadas**, y conviene dejarlo escrito:
+
+- **El formato del color está bien.** El esquema de `@dicebear/open-peeps` exige
+  hex de 6 dígitos **sin `#`** (`^(transparent|[a-fA-F0-9]{6})$`) y los 10 valores
+  de `COLORES_CABELLO` son **exactamente** los del `default` del esquema.
+- **El nombre de la opción está bien.** `headContrastColor` existe y es la única
+  opción de color de cabeza que expone el estilo.
+- **Sí es verdad que ciertos estilos no usan la opción** — pero no «ciertos»: son
+  **38 de 48**, incluido el de fábrica. Por eso lo que se veía era «no hace nada».
+
+El informe llegó desde un iPad, pero **se reproduce en cualquier navegador**.
+
+## Qué se hizo
+
+El encargo lo previó: *«si algún estilo no admite color por limitación de la
+librería, que el editor lo indique en vez de parecer roto»*. Aquí no es «algún»,
+así que avisarlo tenía que ser visible:
+
+1. **La categoría pasa a llamarse «Tono del cabello».** El nombre viejo prometía
+   lo que el dibujo no da.
+2. **Los peinados que se tiñen llevan un punto** en la rejilla de «Cabello», con su
+   leyenda — y también dicho en el `aria-label`, porque un punto de color no lo lee
+   nadie con la pantalla apagada.
+3. **Cuando el peinado puesto no se tiñe**, la categoría avisa **arriba** de las
+   muestras y las atenúa. Arriba y no debajo: el paciente toca un color y mira el
+   avatar; al pie, leería el aviso después de concluir que la aplicación está rota.
+4. **Las muestras no se desactivan, solo se atenúan.** Lo elegido se guarda, así que
+   cambiar luego a un peinado que sí lo use aplica el tono ya escogido. Bloquearlas
+   obligaría a volver, que es trabajo que el aviso ya evita.
+
+**La barba** (`facialHair`) tampoco recibe color en Open Peeps —no existe
+`facialHairColor`— pero **no es una categoría de color en el editor**, así que no
+se percibe como fallo. **No se toca**; queda dicho aquí.
+
+## El resto de categorías: revisadas y correctas
+
+Verificadas contra el esquema de la librería y con el recorrido *elegir → ver →
+guardar → recargar*:
+
+| Categoría | Opción de la librería | Estado |
+|---|---|---|
+| Piel | `skinColor` | **Funciona siempre** (la usa el cuerpo principal) |
+| Color de ropa | `clothingColor` | **Funciona siempre** |
+| Cabello / Expresión / Barba / Lentes / Mascarilla | enums `head`/`face`/`facialHair`/`accessories`/`mask` | **Coinciden exactamente** (48/30/16/8/2) |
+| Tono del cabello | `headContrastColor` | **El caso de este arreglo** |
+
+**La única rota era «Color de cabello».**
+
+## Por qué el arnés anterior no lo cazó
+
+Dos huecos, y los dos importan:
+
+1. `verificar-avatar.mjs` toca **cuatro** categorías —Cabello, Expresión, Lentes y
+   Color de ropa— y **«Color de cabello» no está entre ellas**. La única categoría
+   de color que no se probaba era justo la rota.
+2. Su aserción sobre la vista previa mide la **longitud** del HTML (`> 500`), no
+   que haya **cambiado**. Un avatar que ignora por completo lo que se pulsa pasa
+   esa prueba.
+
+## `verificar:avatar-categorias` — la verificación nueva
+
+```
+npm run verificar:avatar-categorias -w @nutrismart/web-patient
+```
+
+**108 comprobaciones, todas verdes**, en **WebKit (iPad 820×1180 e iPhone 390×844)
+y Chromium**, con `hasTouch`. Cinco bloques:
+
+1. **La lista escrita coincide con la librería.** `CABEZAS_CON_COLOR` se vuelve a
+   derivar **dentro de la página**, dibujando las 48 cabezas con dos colores, y la
+   prueba **falla si no coinciden**. Si una actualización de DiceBear mueve la
+   lista, se entera la prueba y no el paciente. Y se exige que no sean «todas ni
+   ninguna»: una lista vacía o completa pasaría una comparación ingenua.
+2. **Elegir cambia el dibujo, en las ocho categorías.** Se compara el SVG de la
+   vista previa antes y después, y se pulsa siempre una opción **que no esté ya
+   puesta** — pulsar la elegida no cambia nada y la prueba lo leería como el
+   defecto que busca.
+3. **Con un peinado que sí se tiñe**, el aviso desaparece y el tono **sí** cambia
+   el dibujo.
+4. **El punto** marca exactamente 10 peinados, y va también en el nombre.
+5. **Guardar y recargar** tras tocar **las ocho** categorías: las ocho claves
+   quedan guardadas y tras una recarga de verdad vuelve el **mismo dibujo**.
+
+### El caso «no aplica» está declarado, no escondido
+
+Cuando el peinado puesto no se tiñe, la prueba exige **que el editor lo diga**; y
+solo entonces acepta que el dibujo no cambie. Si el editor no avisara, exigiría que
+el dibujo cambiara. Es decir: **o se tiñe, o se avisa.** No hay tercera salida.
+
+### Se comprobó que falla sin el arreglo
+
+Simulando el defecto —que `admiteColorCabello` devuelva `true` para todos, que es
+lo que el editor afirmaba antes— saltan **8 fallos**, dos por cada combinación de
+motor y pantalla:
+
+```
+✗ «Tono del cabello»: sin aviso, el tono TIENE que cambiar el dibujo
+✗ hay 48 peinados marcados con el punto, y se esperaban 10
+```
+
+## Lo demás
+
+- `verificar:avatar`, el arnés de R58, **sigue verde**: nada de esto rompió lo que
+  ya se comprobaba.
+- `tsc --noEmit` y `vite build` de la app del paciente: limpios.
+- **Sin API, sin migraciones y sin tocar datos guardados**: lo que cada paciente
+  eligió sigue igual, incluido el tono, que se guarda aunque su peinado no lo use.
+# R59 · Por qué la precarga del «Ejemplo de menú» no se disparaba
+
+## Lo primero: la precarga ya existía
+
+El encargo la daba por inexistente, y no lo era. `lib/precargaMenu.ts` está escrita
+desde DIET-2, con la **correspondencia explícita de nombres** que se pedía —las seis
+franjas escritas una a una, `merienda_manana → merienda_am` y
+`merienda_tarde → merienda_pm`—, enganchada en `PlanEditor.tsx:92-133` con cerrojo
+de una sola precarga por montaje, respeto a lo ya escrito y distintivo de «viene del
+consumo usual». Y tenía dos arneses.
+
+Así que el trabajo no era construirla: era **averiguar por qué no se disparaba**.
+
+## Eran DOS causas, no una, y las dos en la misma consulta SQL
+
+Reproducidas contra la base de desarrollo real antes de tocar nada.
+
+### 1 · Acotaba por quién atendió, no por de quién es el paciente
+
+`GET /api/pacientes/:id/consumo-usual-reciente` filtraba por
+**`con.profesional_id = $3`**. En **este mismo archivo**, `cargarConsulta` acota por
+`p.nutricionista_id` — igual que `pacienteVisible` y que el resto del sistema.
+
+La consecuencia, medida con datos reales: la paciente **Ana Castro** tiene su
+consulta atendida por el profesional `22222222` y su nutricionista asignada es
+`44444444`. Resultado de la consulta vieja:
+
+```
+administrador (sin acotar):  consulta #20 · 0 franjas con texto
+su nutricionista asignada:   SIN FILA — la precarga no se dispara
+```
+
+Una nutricionista que **sí puede abrir al paciente** —porque está asignada a él— no
+veía su consumo usual si la consulta la había atendido una compañera. Dos reglas de
+alcance distintas para el mismo paciente, y la rara era esta.
+
+### 2 · La consulta más reciente puede tener el consumo usual vacío
+
+La fila de `registro_dietetico` se crea en cuanto alguien **abre y guarda** la
+pestaña dietética, aunque no escriba nada. Esa fila vacía ganaba el
+`order by numero_consulta desc limit 1` y **tapaba a la consulta anterior**, que era
+la que sí tenía el texto. El filtro de «franja con texto» estaba **después** de
+elegir la consulta, así que llegaba tarde: la buena ya se había descartado.
+
+Se ve en la misma salida: sin acotar, la consulta elegida traía **0 franjas con
+texto**.
+
+## De qué evaluación toma los datos, si el paciente tiene varias
+
+**Antes:** de la consulta con el `numero_consulta` más alto que tuviera un registro
+de consumo usual —con texto o sin él—, y solo si la había atendido quien pregunta.
+
+**Ahora:** de la consulta con el `numero_consulta` más alto **que de verdad tenga
+algo escrito**, dentro del alcance del profesional —que ahora es el mismo que el del
+resto del expediente—.
+
+## El arreglo
+
+Dos cambios en la consulta de `routes/registroDietetico.ts`:
+
+- `join paciente p` y `p.nutricionista_id = $3` en vez de `con.profesional_id = $3`.
+- Un `exists` sobre `jsonb_array_elements(rd.filas)` **dentro** de la selección, que
+  exige al menos una franja con `btrim(alimentos_consumidos) <> ''`.
+
+**Solo la API.** Sin migraciones, y el cliente no cambia: lo que devuelve la ruta
+sigue siendo el texto tal cual, y `precargaDesdeConsumoUsual` hace lo mismo que
+hacía. El resto de lo que pedía el encargo ya se cumplía: valor real y editable (no
+texto de instrucción), solo rellena filas vacías, texto sin insignias ni análisis, y
+distintivo discreto.
+
+## Comprobación
+
+### `verificar:consumo-usual` — contra la base real
+
+```
+npm run verificar:consumo-usual -w @nutrismart/api
+```
+
+**Verde.** Construye el escenario exacto en una transacción que **se deshace**: dos
+consultas del mismo paciente, la más reciente con el consumo usual **vacío** y la
+anterior **con texto**, atendidas por un profesional **distinto** de la nutricionista
+asignada.
+
+Tres detalles que hacen que la prueba mida lo que dice:
+
+- **Elige un paciente de una clínica con dos profesionales.** La primera causa solo
+  se reproduce si «quién atendió» y «de quién es el paciente» pueden ser personas
+  distintas; cogiendo el primer paciente que apareciera, el bloque se omitía y la
+  prueba quedaba a medias sin que se notara.
+- **Aparta el consumo usual que el paciente ya tuviera**, dentro de la transacción.
+  Sin eso, una consulta real con texto atendida por la propia nutricionista hacía
+  fallar el bloque por un motivo que no tiene que ver con el defecto.
+- **Corre las DOS consultas, la vieja y la nueva.** El bloque «lo que hacía ANTES»
+  es la prueba de que el defecto existía, y queda dentro del arnés en vez de en una
+  nota:
+
+```
+── 1. Lo que hacía ANTES ──
+  ✓ sin acotar, elegía la consulta #9002 y traía 0 franjas con texto
+  ✓ y para la nutricionista ASIGNADA no devolvía ni una fila
+
+── 2. Lo que hace AHORA ──
+  ✓ salta la vacía (#9002) y elige la que tiene texto (#9001)
+  ✓ la nutricionista asignada SÍ lo ve, aunque la consulta la atendiera otra
+```
+
+Más: que el alcance **sigue cerrado** donde debe (otra profesional no ve el consumo
+usual del paciente; otra clínica tampoco) y que **sin una sola franja escrita no se
+devuelve consulta** — el editor deja el plan en blanco en vez de inventar una.
+
+### `verificar:precarga` — el caso exacto del reporte
+
+**38 comprobaciones** (eran 34). El bloque nuevo monta **el escenario completo de una
+pieza**, y no por partes, porque es así como falla: cada regla por separado ya estaba
+probada y aun así el caso entero no rellenaba nada.
+
+- Las **dos meriendas**, que son las que cambian de nombre entre pantallas.
+- Una franja **sin texto** (`cena`) → no crea entrada en el plan.
+- Una franja **con texto en las dos pantallas** (`almuerzo`) → **no se pisa** lo que
+  la nutricionista ya escribió.
+- Y el otro lado de la misma regla: con el plan en blanco, esa misma franja **sí**
+  entra. Lo que no se precarga no es «el almuerzo», es «lo que ya estaba escrito».
+
+### `verificar:plan` — en el navegador
+
+**24 comprobaciones** (eran 22). Se añadió al stub una franja **sin texto** en el
+consumo usual, que era la mitad del caso reportado que faltaba aquí: tiene que
+quedar vacía en el plan y **sin distintivo**, no rellenarse con una cadena vacía ni
+contarse como precargada.
+
+Al hacerlo saltaron dos aserciones que daban por hecho el conteo anterior (cinco
+precargadas, luego cuatro); se ajustaron a cuatro y tres, que es lo correcto con una
+franja menos.
+
+### Lo demás
+
+- `tsc --noEmit` y `build` de la API: limpios.
+- La app profesional **no cambia**: solo se tocaron archivos de `verificacion/`, que
+  no entran en el bundle. Por eso solo se publica imagen de `nutrismart-api`.
+# R59 · Monitoreo: la nota que no se pintaba, y las tarjetas que prometían de más
+
+Dos encargos en una rebanada porque son **la misma pantalla**: en ramas separadas,
+los dos tocaban `Monitoreo.tsx` y el choque estaba garantizado.
+
+## Parte A · La nota de «Cómo estoy»
+
+### La respuesta en una línea, que es lo que se preguntó primero
+
+**La nota sí se guarda. Se perdía en el cliente profesional.**
+
+El recorrido completo, comprobado:
+
+| Tramo | Estado |
+|---|---|
+| El paciente la escribe y la manda (`PanelBienestar.tsx:100-104`) | **Viajaba** |
+| La API la valida y la escribe (`routes/bienestar.ts:200-226`) | **Se guardaba** |
+| La columna `registro_bienestar.nota`, `text` con tope de 500 (migración **029**) | **Existía** |
+| `GET /api/rpm/pacientes/:id` la devuelve (`routes/rpm.ts:217` y `319-324`) | **Llegaba** |
+| El tipo de `Monitoreo.tsx:73` la declara | **Estaba tipada** |
+| El JSX de «Cómo dice que se encuentra» | **Nunca la pintaba** |
+
+Es decir: el dato recorría entero el camino y se tiraba en el último metro.
+
+### **¿Incluye migraciones? No.** Ni migraciones ni cambios de modelo.
+
+### Qué se hizo
+
+- **`components/rpm/PartesBienestar.tsx`**, nuevo: la lista de partes con fecha y
+  hora, ánimo, síntomas y **la nota completa**, el más reciente primero, con «ver
+  más» a partir de cinco.
+- **Un componente y no dos copias**: hace falta en Monitoreo y en la ficha, y lleva
+  reglas que no se pueden olvidar en una de las dos.
+- Los catálogos `ESTADO_BIENESTAR` y `SINTOMA` se mudaron ahí desde
+  `pages/Monitoreo.tsx`. Una página no es sitio del que importar.
+- **La hora**: la tabla tiene un parte por día (`uq_bienestar_dia`), así que `fecha`
+  no lleva hora. Viaja `updated_at`, que dice **cuándo quedó como quedó** — el
+  paciente puede corregir el parte del día, y esa es la hora que interesa.
+- **En la ficha**: el bloque «Cómo se ha sentido» entra en
+  `RegistrosPaciente.tsx`, que es la pestaña «Sus registros» y ya existía para «lo
+  que el paciente apuntó». **No se creó ninguna pantalla nueva**, y va **antes** del
+  diario y de las medidas: lo que el paciente escribe con sus palabras es por donde
+  conviene empezar a preparar la consulta.
+- **Sin duplicados, sin deduplicar**: `unique (paciente_id, fecha)` ya garantiza un
+  parte por día. Deduplicar en el cliente sería fingir que resolvemos un problema
+  que la base impide.
+
+### El texto es texto
+
+Se pinta por interpolación de React, que escapa por su cuenta; `whitespace-pre-wrap`
+conserva los saltos de línea y `break-words` evita que una palabra larguísima rompa
+la columna. **Comprobado midiendo el DOM**, no leyendo el código.
+
+## Parte B · Las tarjetas sin captura
+
+### El relevamiento, que se pidió antes de tocar nada
+
+**Las medidas corporales ya no se capturan.** La pantalla «Cuerpo» de la app del
+paciente desapareció en `c5ea730` (R58, ola 1) y hoy **ningún componente** llama a
+`guardarMedidasCorporales`: el cliente existe pero está muerto. Nada se borró —
+`registro_medida_corporal` (migración 030) sigue con sus datos y los cuatro
+endpoints de `routes/bienestar.ts:242-427` también.
+
+**El peso sí se sigue capturando**, en un único sitio: la tarjeta «Tu peso» de
+Inicio, condicionada al interruptor `mostrar_peso_inicio` de la migración 068.
+
+### Qué se hizo
+
+- **«Medidas que se toma en casa»**: se enseña **solo si hay medidas** en el
+  periodo. Decía «sin medidas en este periodo» a todo el mundo, para siempre,
+  prometiendo datos que nadie puede capturar. Cuando sí las hay, aparece **con un
+  aviso de que son historia**: «Las apuntó el paciente cuando su aplicación lo
+  permitía. Hoy ya no se capturan.» Sin ese aviso, la tarjeta invita a esperar
+  medidas nuevas que no van a llegar.
+- **«Peso en casa»**: se enseña si el módulo está encendido **o** si hay registros
+  en el periodo. Sin esto, la pantalla no podía distinguir «no se ha pesado» —que se
+  recuerda en consulta— de «no tiene dónde pesarse» —que se arregla encendiendo el
+  módulo—.
+
+**Un cambio de API, aditivo y sin migración**: `GET /api/rpm/pacientes/:id` devuelve
+ahora `modulos`, leído con el `obtenerModulosApp` que ya existía y ya resolvía
+alcance. Sin él, Monitoreo no tenía forma de saber si la captura está activa.
+
+**Sin huecos, y sin trabajo extra**: la rejilla es `grid gap-4 md:grid-cols-2` con
+las tarjetas como hermanas directas, **sin `col-span`, `row-span`, `auto-rows` ni
+`order`**. Al no renderizar una, las demás se recolocan solas. Lo único que dejaría
+hueco sería pintar la sección vacía — que es justo lo que ya no se hace.
+
+### Reglas de «Qué vigilar» que dependen de datos que ya no se capturan
+
+Se reportan y **no se cambian**, como se pidió:
+
+- **`peso`** lee `registro_metrica` con `tipo='peso'`: con `mostrar_peso_inicio`
+  apagado, la regla se queda **sin fuente de datos nueva**.
+- **`dias_sin_diario`** puede disparar por una pestaña que el propio profesional
+  apagó con `mostrar_diario`.
+- **Ninguna regla depende de las medidas corporales**: `registro_medida_corporal` no
+  aparece en `rpm/evaluar-alertas.ts`. No hay reglas huérfanas por ese lado.
+
+### Un segundo sitio que enseña medidas, y que el encargo no mencionaba
+
+«Medidas en casa» en `RegistrosPaciente.tsx`. **No se toca** —el encargo decía
+Monitoreo— pero le pasa exactamente lo mismo y queda dicho aquí.
+
+## Comprobación
+
+### `verificar:monitoreo` — en navegador
+
+```
+npm run verificar:monitoreo -w @nutrismart/web-professional
+```
+
+**168 comprobaciones, todas verdes**, en **WebKit y Chromium**, iPad en las dos
+orientaciones y celular de 390, con `hasTouch` y capturas. Monta la **pantalla
+entera** y entra al detalle pulsando la fila, como lo haría la nutricionista: el
+panel no se exporta, y exportarlo solo para la prueba sería cambiar el código que se
+publica para acomodar al arnés.
+
+**La nota**, midiendo el DOM:
+
+- Aparece, y **no contiene ningún elemento HTML**: el `<b>demasiado</b>` que escribió
+  el paciente se lee tal cual y en el HTML va **escapado**.
+- `white-space: pre-wrap` y el texto llega **con sus saltos**, no aplanado.
+- Tildes y signos de apertura intactos (`náuseas`, `¿Podríamos`).
+- Una palabra de 48 letras **no desborda ni recorta** la columna.
+- **Cinco al principio**, el más reciente primero, y el primero es el último que
+  apuntó el paciente. Con «ver más» aparecen los **siete**, **sin días repetidos**.
+- Los partes con nota **se distinguen**: uno entre los cinco visibles, dos al
+  desplegar.
+
+**Las tarjetas**, con cuatro escenarios:
+
+| Escenario | Qué se exige |
+|---|---|
+| Módulo encendido + medidas viejas | «Peso en casa» y «Medidas» están; sin huecos |
+| Sin módulo y sin registros | **Ninguna de las dos se pinta**; la rejilla se recoloca |
+| Módulo **apagado** pero con registros | «Peso en casa» **sí** se enseña: el dato existe |
+| Paciente sin nada | Ni «Medidas», ni una lista de bienestar inventada |
+
+### `verificar:bienestar-alcance` — contra la base real
+
+```
+npm run verificar:bienestar-alcance -w @nutrismart/api
+```
+
+**Verde.** Comprueba las **dos consultas nuevas** —la de Monitoreo y la de la
+ficha— insertando una nota de verdad en una transacción que **se deshace** al
+terminar: la base de desarrollo queda como estaba.
+
+Una comprobación de aislamiento que no encuentra datos pasa por vacuidad —«cero
+filas para el otro inquilino» es trivialmente cierto si tampoco hay filas para el
+propio—, así que se exige las dos cosas: que **sí** se lea desde su clínica, con la
+nota entera, y que **no** se lea ni una fila desde otra. Lo mismo pidiendo otro
+paciente de la misma clínica. Y que no exista ningún paciente con dos partes el
+mismo día.
+
+> Lo que este arnés **no** cubre: el 403/404 del HTTP. Eso lo resuelven
+> `resolverAlcance` y la comprobación de visibilidad del paciente, que estaban
+> antes de esta rebanada y **no se tocaron**. Lo nuevo es lo que se lee DENTRO de
+> ese handler, y es lo que se prueba.
+
+### Lo demás
+
+- `tsc --noEmit` y `build` de la API y de la app profesional: limpios.
+- `verificar:lab2`, `verificar:plan` y `verificar:calculadora` **siguen verdes**: el
+  arnés de Monitoreo sustituye `api/client` entero y había que comprobar que no se
+  llevara por delante a los vecinos.
 # R59 · «Mi plan»: el plan como material, no como ficha clínica
 
 ## Lo que faltaba

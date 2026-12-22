@@ -232,6 +232,48 @@ export const COLORES_CABELLO = [
   { v: 'e8e1e1', e: 'Cano' },
 ] as const
 
+/**
+ * Las cabezas a las que el color de cabello SÍ les hace algo — R59.
+ *
+ * ## Open Peeps no tiene color de cabello
+ *
+ * Hay que decirlo así de claro porque el editor prometía lo contrario. El
+ * estilo expone `headContrastColor`, que **no** es «el color del pelo»: es
+ * un color de acento, y **solo 10 de las 48 cabezas lo usan**. Las otras 38
+ * dibujan el pelo con un `fill` fijo, así que elegir un color no cambia ni
+ * un byte del SVG. Comprobado ejecutando la librería: con esas 38, dos
+ * dibujos con colores opuestos salen **idénticos**.
+ *
+ * Y la cabeza de fábrica, `short1`, es una de las 38. Por eso lo que se veía
+ * era «no hace nada»: en el 79 % de los peinados, no hacía nada.
+ *
+ * ## Por qué una lista escrita y no un cálculo
+ *
+ * Calcularla al vuelo son 96 dibujos de SVG cada vez que se abre el editor,
+ * en el celular del paciente, para obtener un dato que no cambia salvo que
+ * cambie la versión de la librería. Se escribe aquí y
+ * `verificar:avatar` la vuelve a derivar de la librería y **falla si no
+ * coinciden**: si una actualización mueve la lista, se entera la prueba y no
+ * el paciente.
+ */
+export const CABEZAS_CON_COLOR: ReadonlySet<string> = new Set([
+  'bangs',
+  'cornrows',
+  'grayBun',
+  'grayMedium',
+  'grayShort',
+  'mediumBangs2',
+  'mohawk',
+  'mohawk2',
+  'noHair3',
+  'short4',
+])
+
+/** ¿El color de cabello cambia algo con este peinado? */
+export function admiteColorCabello(cabeza: string): boolean {
+  return CABEZAS_CON_COLOR.has(cabeza)
+}
+
 export const COLORES_ROPA = [
   { v: 'e78276', e: 'Coral' },
   { v: 'ffcf77', e: 'Durazno' },
