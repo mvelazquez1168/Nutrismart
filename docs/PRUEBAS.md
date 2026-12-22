@@ -7595,3 +7595,160 @@ que la nota vaya `null` y no cadena vacía—; y que **el formulario nazca vací
 - **Los arneses vecinos siguen verdes**: `verificar:avatar`, `verificar:lab2`,
   `verificar:plan`, `verificar:calculadora` y `verificar:precarga`. Se tocó
   `vite.verificar.config.ts` en las dos aplicaciones y había que comprobarlo.
+
+---
+
+# R59 · La integración del lote en `main`, verificada
+
+Ocho rebanadas, ocho ramas desde `bacc6eb`, ocho PR. Esto es lo que se comprobó
+**después** de fusionarlas, sobre `main` ya integrado.
+
+## El orden de fusión, y por qué las ramas se encadenaron
+
+`#13` → `#15` → `#16` → `#18` → `#17` → `#19` → `#14` → `#20`.
+
+Lo urgente y aislado primero, lo que toca más aplicaciones después, y las
+migraciones al final. `#14` va séptima pese a ser urgente porque trae la **072**,
+y de todos modos tiene que preceder a la **073**.
+
+Las ocho salían del mismo commit y **se pisaban en sitios predecibles**: ocho
+ramas añadiendo su sección al final de `docs/PRUEBAS.md`, cuatro añadiendo su
+script a la misma lista de `package.json`, y cuatro al mismo array de alias del
+arnés. Fusionarlas sueltas habría dado ocho conflictos de los que se resuelven
+mal: conservando un lado.
+
+Por eso cada rama recibió por **merge commit** la anterior —nunca rebase, nunca
+`--force`, y los ocho push fueron avance directo—. Resuelto una vez por pareja,
+en orden, en vez de ocho veces contra una `main` que se movía.
+
+**Ensayo antes de tocar nada**: las ocho fusionadas en ese orden sobre una rama
+desechable desde `main`. Las ocho entraron limpias y el árbol resultante era
+byte a byte el de la punta de `#20`. Luego se borró el ensayo.
+
+### El único conflicto que no era mecánico
+
+`web-patient/vite.verificar.config.ts`. «Mi plan» y «Hacia tus metas» pedían cada
+una que `../lib/api` apuntara a **su** stub, y un alias de Vite resuelve un
+especificador a **un** archivo: no hay forma de que sea uno en `index-plan.html`
+y otro en `index-metas.html`.
+
+No se eligió una y se tiró la otra, ni se partió el config en dos —el de la
+aplicación profesional ya explica por qué no—. Se añadió `stub-api.ts`, que no
+finge nada: reexporta los dos stubs, uno por endpoint. Las superficies son
+disjuntas salvo `ApiError`, que se toma de la de metas por llevar `codigo`.
+
+### Que no se perdió nada
+
+Las **ocho** secciones de `docs/PRUEBAS.md`, los **29** scripts `verificar:*`
+(17 de `main` más 12 del lote), y el array de alias **sin patrones duplicados**.
+En dos `package.json` la unión dejaba un elemento sin su coma y el JSON no
+cargaba; eso también se comprobó.
+
+## Fase B: `main` en `2ea20bd`, en un clon limpio
+
+`git clone` nuevo, `npm ci` propio, bases de datos propias. Nada de esto corrió
+sobre el repo de trabajo ni sobre la base compartida.
+
+### Migraciones desde cero
+
+**72 aplicadas** sobre base vacía (001→074, con el hueco preexistente de la 065),
+sin abortos por checksum. Segunda pasada: **«Nada que aplicar»**.
+
+### Migración sobre un estado parecido a producción
+
+No se usó la semilla —hoy no corre desde cero, defecto ajeno a este lote—: se
+construyó a mano una base hasta la **071** con ocho pacientes, **uno por caso**, y
+después se aplicaron las tres migraciones del lote.
+
+| Caso | Resultado |
+|---|---|
+| Tres consultas, la 3ª en curso con otra meta | Se traspasa la de la 2ª; **el borrador se ignora** |
+| Meta sin ninguna medición | Partida vacía y dirección `bajar` |
+| Meta por encima del peso | Dirección `subir` |
+| Meta igual al peso | Dirección `mantener` |
+| Solo consulta en curso | **Ninguna meta** |
+| Sin meta de peso, con meta de agua | Ninguna meta; el agua intacta |
+| Otra clínica | Su propio `clinica_id` |
+
+- **Ningún paciente con dos metas de peso vivas**: la consulta de control
+  devuelve cero filas.
+- **Sin pérdida de datos**: los recuentos de `paciente`, `consulta`,
+  `conclusion_valoracion` y `medicion_antropometrica` no se mueven, y las
+  columnas antiguas salen con **la misma huella md5 antes y después**.
+- Las tres migraciones **no tienen una sola sentencia destructiva**.
+
+### El caso de la 073 que NO coincide con lo que la app enseña hoy
+
+Un paciente con meta **75** en la consulta 1 finalizada y **sin meta** en la
+consulta 2, también finalizada:
+
+- Lo que ve hoy: **nada**. `paciente-progreso.ts` toma la última consulta
+  finalizada y lee su `peso_objetivo`, que es nulo.
+- Lo que crea la 073: una meta **activa de 75**, porque filtra
+  `peso_objetivo is not null` **antes** de ordenar.
+
+El comentario de la migración dice «exactamente la que hoy lee la app del
+paciente». **En este caso no lo es**, y queda dicho aquí.
+
+Mirando el formulario, la cosa se da vuelta: `FormConclusion` arranca vacío y
+carga la meta **de esa consulta**, no de la anterior. Hoy **la meta se pierde
+sola** cada vez que se finaliza una consulta sin volver a escribirla. Visto así,
+la 073 no inventa nada: recupera lo que la pantalla venía tirando, que es a lo
+que vino el modelo nuevo.
+
+**Se deja como está**, y no por pereza: la alternativa descarta metas en silencio
+durante la migración, y eso es peor que resucitar una. Lo que sí cambia es que
+tras el despliegue algunos pacientes verán una meta que hoy no ven. Si se
+prefiere el otro criterio, se arregla con una **075** aditiva; la 073 no se toca,
+que ya está aplicada.
+
+### Las 29 suites
+
+**26 en verde.** Las cuatro restantes, ninguna causada por el lote, y con prueba
+en vez de impresión: el lote tocó **0 archivos** en `src/dietetico`, `src/plan`,
+`src/ia`, `src/seed.ts`, `apps/api/seed/` y las migraciones del catálogo.
+
+- `verificar:intercambios` — preexistente: «huevo», «marañón» y «pizza con piña».
+- `verificar:identificacion` y `verificar:resumen-ia` — **no llegaron a correr**:
+  HTTP 401, clave de IA falsa puesta en el clon a propósito. No se dan por buenas
+  ni por malas.
+- `npm run seed` — preexistente: `ON CONFLICT` sin índice único que lo respalde.
+
+`tsc --noEmit` de las tres aplicaciones y `build` de las dos web: limpios.
+
+### Un arnés que colgaba
+
+`verificar-consumo-usual.ts` imprimía «se omite» cuando no encontraba pacientes
+y **no soltaba el cliente** antes de `pool.end()`. Un `pool.end()` con un cliente
+fuera espera a que vuelva, y no vuelve: el proceso **no termina nunca**.
+
+Colgó la primera tanda entera y dejó un proceso huérfano reteniendo la base.
+Arreglado con el `release()` que el `finally` sí hacía y la salida temprana se
+saltaba. Comprobado contra una base migrada y sin pacientes: **sale con 0** en vez
+de quedarse colgado, y contra la base con datos sigue en verde.
+
+## Las imágenes
+
+Construidas **desde el clon limpio** de `2ea20bd`, no desde el repo de trabajo.
+`latest` no se movió y no se desplegó nada.
+
+- `nutrismart-api:2ea20bd` — `sha256:7279933602775…`
+- `nutrismart-web-professional:2ea20bd` — `sha256:9fd8ebac749b5…`
+- `nutrismart-web-patient:2ea20bd` — `sha256:73e0efaf09837…`
+
+## En el servidor
+
+**Ninguna variable de entorno nueva**: `config.ts` no cambió entre `bacc6eb` y
+`main`. Lo que falta es un valor que ya existía como opcional:
+
+```
+RESEND_FROM=NutriSmart <noreply@nutrismart.solutechit.com>
+```
+
+Tiene que estar **antes** de recrear el contenedor de la API: el `env_file` se lee
+al crearlo, no al reiniciarlo. Y comprobar que `PAC_APP_URL` apunta al dominio
+del paciente; sin ella, el enlace del correo de invitación sale a `localhost`.
+
+Ningún paso extra de despliegue: sin cambios en los Dockerfile ni en `infra/`,
+sin dependencias de ejecución nuevas, y la app del paciente **no tiene service
+worker**, así que no hay caché que invalidar.

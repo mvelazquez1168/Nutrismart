@@ -110,6 +110,17 @@ try {
   if (!pac) {
     console.log('  · sin pacientes con nutricionista asignada: se omite')
     await cliente.query('rollback')
+    /*
+     * `release()` antes de `end()`, y no es cosmético: sin soltar el cliente,
+     * `pool.end()` se queda esperando a que vuelva uno que nunca vuelve y el
+     * proceso no termina JAMÁS. El `finally` de abajo sí lo suelta; esta
+     * salida temprana se lo saltaba.
+     *
+     * Pasó de verdad: en la verificación de `main` integrado, con una base
+     * recién migrada y sin pacientes, este arnés colgó la tanda entera y dejó
+     * un proceso huérfano reteniendo la base de datos.
+     */
+    cliente.release()
     await pool.end()
     process.exit(0)
   }
