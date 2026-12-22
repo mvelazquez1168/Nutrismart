@@ -6328,6 +6328,118 @@ Y una clase que nunca había hecho nada: la rejilla del editor llevaba `xs:grid-
 
 ---
 
+# R59 · Hotfix — «sin equivalencia» decía cuántos y no cuáles
+
+## El defecto
+
+En **Evaluación Dietética → Consumo usual → «Alimentos consumidos»**, después de
+analizar, la fila enseñaba «4 alimentos clasificados», «1 alimento sin
+equivalencia» y el botón «↻ Re-analizar» — y **no decía qué alimento faltó**.
+
+Los nombres sí viajaban: estaban en el atributo `title` de la insignia ⚠, es
+decir, en un *tooltip*. En el iPad, que es donde se pasa la consulta, no hay
+puntero que se quede quieto encima de nada: el dato existía y era inalcanzable.
+
+## Qué commit lo rompió: ninguno
+
+No hay una regresión que revertir. La lista **nunca estuvo en `main`**:
+
+- `fa2bd5f` introdujo la insignia con los nombres en el `title`. Así nació.
+- `c690eab`, en la rama **`r57-retoques`**, quitó el `title` y puso la lista a la
+  vista. Ese commit **no es ancestro de `main`** (`git merge-base --is-ancestor`
+  lo niega; `git branch --contains` solo lo encuentra en `r57-retoques` y en su
+  copia de `origin`).
+
+Su propio mensaje explica el porqué: *«Trabajo que estaba sin commitear en el
+árbol. Se guarda en su propia rama para que no entre en ningún PR del lote
+r58.»* Es decir, la lista existió en el **árbol de trabajo** desde el que se
+construyó alguna imagen, y no en la rama que se publica. Por eso se vio antes y
+dejó de verse: no se borró nada, se desplegó por fin lo que `main` decía.
+
+Este hotfix **restaura literalmente** ese hunk de `c690eab` —sin inventar
+comportamiento— y le añade el `break-words` que pide la columna estrecha del
+celular.
+
+## Alcance: las dos pestañas, no solo la que se reportó
+
+`TablaDietetica.tsx` es **el mismo componente** para «Consumo usual» y para
+«Recordatorio de 24 horas» (`TabsDietetico.tsx:241` y `:244`, mismo componente y
+distinto `tipo`). El fallo estaba en los dos y el arreglo entra en los dos.
+
+**«Frecuencia de consumo» NO está afectada**: la pinta `FormFrecuenciaConsumo`,
+que no tiene análisis de IA ni `ai_no_encontrado`.
+
+**Sin API y sin migraciones.** `ai_no_encontrado` ya viajaba en la respuesta y ya
+se persistía (`routes/registroDietetico.ts`). Solo cambia la app profesional.
+
+## Acciones por alimento: no existían
+
+El reporte pedía «las mismas acciones por alimento que tenía antes». El
+historial dice que **nunca hubo ninguna**: ni en `fa2bd5f` (tooltip) ni en
+`c690eab` (párrafo). La corrección se hace en las cuatro casillas numéricas de
+la misma fila, que ya son editables (R41, R50). No se inventa un botón que no
+existió.
+
+## `verificar:sin-equivalencia` — en WebKit y en Chromium
+
+```
+npm run verificar:sin-equivalencia -w @nutrismart/web-professional
+```
+
+Levanta Vite solo, monta el componente **real** (`TablaDietetica`, las dos
+pestañas, una debajo de la otra) con `api/registroDietetico` y el aviso de
+cambios sin guardar sustituidos, y sale con código 1 si algo falla.
+
+**Pasa entera**: 6 combinaciones (2 motores × 3 pantallas), 33 comprobaciones
+cada una.
+
+- **Motores**: **WebKit** *y* Chromium. El fallo era «no se ve» en un iPad;
+  comprobarlo solo en Chromium no comprueba nada. Contexto con `hasTouch`,
+  que es lo que invalidaba el tooltip.
+- **Pantallas**: iPad horizontal 1180×820, iPad vertical 820×1180, celular 390×844.
+
+Lo que se exige en cada una:
+
+1. **Sin analizar no hay ni insignia ni lista** — no se inventa un aviso.
+2. Tras «Analizar IA», para **cada** tiempo de comida con alimentos sin
+   equivalencia: la insignia aparece, **el párrafo existe y es visible de
+   verdad** (se mide su caja y su `computedStyle`, no basta con que esté en el
+   DOM).
+3. **Se listan todos los nombres, tal como se interpretaron** — con tildes,
+   espacios y mayúsculas: «pizza con piña», «marañón tostado», «Café de olla».
+4. **El número de la insignia y los listados coinciden.**
+5. La lista **solo** trae los que faltaron, no los clasificados.
+6. La página **no se desplaza en horizontal** en ninguna de las tres pantallas.
+
+### La invariante, y por qué no es una lista escrita a mano
+
+El arnés no compara contra nombres fijos: lee **lo que el servidor reportó**
+(`window.__ANALISIS__`, que publica el stub) y exige que cada uno aparezca en la
+fila. Con una lista fija, la prueba seguiría en verde el día que la pantalla
+liste cuatro de cinco. Así formula lo que pedía el reporte: *si el análisis
+reporta alimentos sin equivalencia y la pantalla no los lista, esto falla*.
+
+### Se comprobó que el arnés falla sin el arreglo
+
+No basta con que pase. Se revirtió `TablaDietetica.tsx` al estado de `bacc6eb` y
+se volvió a correr: **16 comprobaciones en rojo por motor y pantalla**, con el
+mensaje exacto —`se listan los 3 nombres tal como se interpretaron — faltan:
+pizza con piña | marañón tostado | Café de olla`— y `la insignia dice 3 y se
+listan 0`. Después se restauró el arreglo y volvió a verde.
+
+## Lo demás
+
+- `tsc --noEmit` de la app profesional: limpio.
+- `vite build` de la app profesional: limpio.
+- Capturas antes/después de los dos motores y las tres pantallas, en la carpeta
+  temporal que imprime el arnés al terminar.
+
+## Un defecto ajeno que destaparon las capturas
+
+En WebKit a 390 px, el `input[type=time]` de la columna «Hora» **recorta su
+propio valor**: con `06:30` guardado se lee `06:3`. Es la misma familia de
+fallos que los traslapes de campos reportados en el iPad, y **no se toca aquí**:
+va en la rama de formularios, que es la que lleva la regla compartida de campos.
 # R59 · Etiquetas de una palabra y campos que no se montan unos sobre otros
 
 Dos encargos en una rebanada porque tocan lo mismo: formularios de la app

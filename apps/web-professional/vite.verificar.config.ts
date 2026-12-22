@@ -34,11 +34,15 @@ const r = (p: string) => fileURLToPath(new URL(p, import.meta.url))
  *   api/clinico             de ahi sale la lista de medicacion
  *   contexts/CambiosSinGuardar  usa el router, y el arnes no lo tiene
  *
- * `contexts/CambiosSinGuardar` aparece con UNO y con DOS niveles de `../`.
- * No es una duplicacion: lo importan tanto `components/` como
- * `components/eval/`, y Vite resuelve el alias contra el especificador tal
- * como se escribio, no contra la ruta ya resuelta. Cada nivel necesita su
- * entrada aunque apunten al mismo stub.
+ * Los dos niveles de `../` NO son una duplicacion: `api/registroDietetico` y
+ * `contexts/CambiosSinGuardar` los importan tanto `components/` (un nivel)
+ * como `components/eval/` (dos), y Vite resuelve el alias contra el
+ * especificador tal como se escribio, no contra la ruta ya resuelta. Cada
+ * nivel necesita su entrada, y apuntan a stubs distintos a proposito: el de
+ * un nivel sirve al editor de plan (solo el consumo usual reciente) y el de
+ * dos a la tabla dietetica (el registro entero y su analisis).
+ * `contexts/CambiosSinGuardar` esta en el mismo caso, con la diferencia de
+ * que sus dos niveles SI apuntan al mismo stub.
  */
 export default defineConfig({
   root: r('./verificacion'),
