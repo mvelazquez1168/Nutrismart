@@ -221,6 +221,72 @@ igual(
 )
 
 /* ================================================================== */
+console.log('\n── El caso real de R59, entero ──')
+/* ================================================================== */
+
+/*
+ * El escenario que se reporto: las dos pantallas con sus nombres distintos
+ * de tiempo de comida, una franja SIN texto y una CON texto en las dos.
+ *
+ * Se comprueba de una pieza, y no por partes, porque es asi como falla:
+ * cada regla por separado ya estaba probada arriba, y aun asi el caso
+ * completo no rellenaba nada.
+ */
+
+const CONSUMO_USUAL_REAL = [
+  // Las dos meriendas, que son las que cambian de nombre entre pantallas.
+  { tiempoComida: 'merienda_manana', alimentos: 'A media manana (una fruta)' },
+  { tiempoComida: 'merienda_tarde', alimentos: 'Por la tarde (un yogur) y (galletas)' },
+  // Una franja con texto en las dos pantallas: el plan ya la tiene escrita.
+  { tiempoComida: 'almuerzo', alimentos: 'Come fuera, pide (casado con pollo)' },
+  // Una franja SIN texto en el consumo usual.
+  { tiempoComida: 'cena', alimentos: '' },
+  // Y una con texto que el plan tiene vacia: esta si se precarga.
+  { tiempoComida: 'desayuno', alimentos: 'Entra a las 6, (cafe con leche) y (2 panes)' },
+]
+
+/** Lo que el plan YA tiene escrito: solo el almuerzo. */
+const PLAN_CON_ALMUERZO = new Set(['almuerzo'])
+
+igual(
+  precargaDesdeConsumoUsual(CONSUMO_USUAL_REAL, PLAN_CON_ALMUERZO),
+  {
+    merienda_am: 'una fruta',
+    merienda_pm: 'un yogur, galletas',
+    desayuno: 'cafe con leche, 2 panes',
+  },
+  'el caso real: las meriendas cambian de nombre, la vacia no entra y el almuerzo escrito no se pisa',
+)
+
+igual(
+  Object.keys(precargaDesdeConsumoUsual(CONSUMO_USUAL_REAL, PLAN_CON_ALMUERZO)).includes('cena'),
+  false,
+  'la franja sin texto no crea una entrada en el plan',
+)
+
+igual(
+  Object.keys(precargaDesdeConsumoUsual(CONSUMO_USUAL_REAL, PLAN_CON_ALMUERZO)).includes('almuerzo'),
+  false,
+  'y la que el plan ya tenia escrita NO se toca, aunque el consumo usual traiga texto',
+)
+
+/*
+ * Con el plan en blanco, las cuatro franjas con texto entran — incluido el
+ * almuerzo. Es el otro lado de la misma regla: lo que no se precarga no es
+ * «el almuerzo», es «lo que ya estaba escrito».
+ */
+igual(
+  precargaDesdeConsumoUsual(CONSUMO_USUAL_REAL, new Set()),
+  {
+    merienda_am: 'una fruta',
+    merienda_pm: 'un yogur, galletas',
+    almuerzo: 'casado con pollo',
+    desayuno: 'cafe con leche, 2 panes',
+  },
+  'con el plan en blanco entran las cuatro franjas que tienen texto',
+)
+
+/* ================================================================== */
 console.log(
   fallos === 0
     ? `\nTODO BIEN - ${total} comprobaciones\n`

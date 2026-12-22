@@ -1,5 +1,13 @@
 @import '@nutrismart/design-system/tokens.css';
 
+/*
+ * Base de campos y filas de formulario, compartida con la app del
+ * profesional. La app del paciente tiene su propio `input[type=date]` en
+ * «Métricas» y las mismas rejillas de dos columnas, asi que le aplica la
+ * misma regla: el defecto no era de una app, era de los widgets nativos.
+ */
+@import '@nutrismart/design-system/formularios.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
