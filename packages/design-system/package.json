@@ -5,10 +5,12 @@
   "description": "Tokens de diseno y preset de Tailwind. Fuente de verdad de color y forma.",
   "exports": {
     "./tokens.css": "./tokens.css",
-    "./tailwind.preset": "./tailwind.preset.js"
+    "./tailwind.preset": "./tailwind.preset.js",
+    "./formularios.css": "./formularios.css"
   },
   "files": [
     "tokens.css",
-    "tailwind.preset.js"
+    "tailwind.preset.js",
+    "formularios.css"
   ]
 }

@@ -1,0 +1,124 @@
+/* ============================================================
+   Campos y filas de formulario — base compartida por las dos apps.
+
+   Va aparte de `tokens.css` a propósito: aquel es la fuente de verdad de
+   COLOR y FORMA (lo dice CLAUDE.md), y esto es maquetación. Mezclarlos
+   convertiría el archivo de tokens en un cajón de sastre.
+
+   Se importa en el `index.css` de las dos apps, justo detrás de los
+   tokens y antes de `@tailwind base`.
+
+   ── Qué problema resuelve ──────────────────────────────────
+
+   En el iPad se reportaron tres pantallas con campos montados unos sobre
+   otros: «Fecha de la muestra» sobre «Laboratorio», «Fecha de nacimiento»
+   sobre «Sexo biológico», y el cuarto campo de Medicación sobre «Añadir».
+   Los tres tienen un campo de fecha al lado.
+
+   La causa es la misma en todos: `input[type=date]` y `input[type=time]`
+   son WIDGETS NATIVOS. Traen un ancho y un alto intrínsecos que dependen
+   del motor, y no atienden al tamaño que les da la rejilla. En una
+   columna estrecha eso se manifiesta de dos maneras, que son la misma:
+
+     · el widget no se deja encoger y PISA a la columna vecina (iOS);
+     · o se encoge y RECORTA su propio valor — con «06:30» guardado se
+       lee «06:3» (medido en WebKit de escritorio, a 390 px).
+
+   Lo segundo es tan malo como lo primero: el dato está, y el profesional
+   no lo ve.
+
+   ── Por qué aquí y no campo por campo ──────────────────────
+
+   Hay 16 campos de fecha/hora repartidos en 13 archivos, 67 filas de
+   varias columnas y 107 usos de `<Campo>`. Una regla de base los alcanza
+   a todos, incluidos los que se escriban mañana; parchear uno a uno
+   garantiza que el próximo nazca roto.
+   ============================================================ */
+
+/* ------------------------------------------------------------------
+   1 · Todo control se puede encoger por debajo de su contenido.
+
+   Un hijo de rejilla o de flex nace con `min-width: auto`, que significa
+   «no me encojas por debajo de mi contenido». Para un `input` de texto
+   eso no se nota; para un widget nativo, que trae su propio ancho, es
+   exactamente lo que lo saca de su columna.
+
+   `<Campo>` ya ponía `min-w-0` en su ENVOLTORIO, y por eso los casos
+   reportados tenían el envoltorio bien y el control fuera. La regla
+   faltaba en el control.
+   ------------------------------------------------------------------ */
+input,
+select,
+textarea {
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------
+   2 · Los campos de fecha y hora, del tamaño que les toca.
+
+   No se les quita la apariencia nativa: `appearance: none` los dejaría
+   sin el icono del calendario y, en el escritorio, pulsar sobre el texto
+   ya no abriría el selector. Se neutraliza solo lo que estorba —el alto
+   y el relleno del widget interno— y el control sigue siendo un
+   `type=date` de verdad, con su selector nativo en el iPad.
+   ------------------------------------------------------------------ */
+/*
+ * ⚠ AQUÍ NO SE PONEN NI `min-width` NI `min-height`. Las dos se probaron
+ * y las dos hicieron daño; conviene que quede escrito para no repetirlo.
+ *
+ * El motivo es de especificidad: `input[type='date']` es un selector de
+ * atributo, y eso pesa lo mismo que una clase — (0,1,1) —, así que le GANA
+ * a cualquier utilidad de Tailwind, que es (0,1,0). Una regla de base que
+ * gana a las utilidades deja de ser una base: pasa a ser un techo que los
+ * componentes no pueden levantar, y lo hace en silencio.
+ *
+ * Lo que se midió, con `verificar:campos`:
+ *
+ *   · `min-height: 0` se comía el `min-h-10` de `CLASE_CONTROL`. Los campos
+ *     de fecha de los tres formularios reportados pasaron de 40 px a 38 y
+ *     quedaron descuadrados respecto a sus vecinos — el defecto contrario
+ *     del que se venía a arreglar.
+ *   · `min-width: 0` se comía el `min-w-[6.5rem]` del campo de hora de la
+ *     tabla dietética: el `min-width` computado salía `0px` teniendo la
+ *     clase puesta, y el campo seguía recortando su valor.
+ *
+ * El `min-width: 0` genérico de arriba —sobre `input, select, textarea`,
+ * especificidad (0,0,1)— sí es correcto: hace lo que tiene que hacer y
+ * CEDE ante cualquier utilidad, que es la precedencia que se quiere.
+ */
+
+/* El bloque interno que WebKit y Chromium pintan dentro del campo. Trae
+   márgenes y relleno propios que se suman a los nuestros y empujan el
+   valor fuera de la caja. Se alinea a la izquierda, como cualquier otro
+   campo de texto. */
+input[type='date']::-webkit-datetime-edit,
+input[type='time']::-webkit-datetime-edit,
+input[type='datetime-local']::-webkit-datetime-edit,
+input[type='month']::-webkit-datetime-edit,
+input[type='week']::-webkit-datetime-edit {
+  padding: 0;
+  line-height: inherit;
+}
+
+input[type='date']::-webkit-date-and-time-value,
+input[type='time']::-webkit-date-and-time-value,
+input[type='datetime-local']::-webkit-date-and-time-value,
+input[type='month']::-webkit-date-and-time-value,
+input[type='week']::-webkit-date-and-time-value {
+  margin: 0;
+  min-height: 0;
+  text-align: left;
+}
+
+/* El icono del calendario se queda —es lo que hace evidente que el campo
+   abre un selector—, pero pegado al borde derecho y sin reservar espacio
+   de más en una columna estrecha. */
+input[type='date']::-webkit-calendar-picker-indicator,
+input[type='time']::-webkit-calendar-picker-indicator,
+input[type='datetime-local']::-webkit-calendar-picker-indicator,
+input[type='month']::-webkit-calendar-picker-indicator,
+input[type='week']::-webkit-calendar-picker-indicator {
+  margin-inline-start: auto;
+  padding-inline: 0;
+  flex-shrink: 0;
+}
