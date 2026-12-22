@@ -6325,3 +6325,173 @@ Las dos se comprobaron en el worktree de `main` con la **misma** base de datos, 
 `tailwind.config.js` de `web-patient` solo escaneaba `index.html` y `src/`. Las páginas de `verificacion/` montan los componentes reales, y sin escanearlas Tailwind no genera las clases que usan solo ellas: un `hidden` que no existe dejaba a la vista un SVG de trece mil caracteres y el arnés medía un desborde que la aplicación no tiene. Se añadió `./verificacion/**/*.{ts,tsx,html}` al `content`. **No engorda el CSS que se publica**: la entrada de producción sigue siendo `index.html` + `src/`.
 
 Y una clase que nunca había hecho nada: la rejilla del editor llevaba `xs:grid-cols-5`, pero el preset del sistema de diseño no define un breakpoint `xs`. Se quitó y se dejó en cuatro columnas fijas, que a 320 px es lo que deja la miniatura lo bastante grande para distinguir un peinado de otro.
+
+---
+
+# R59 · Monitoreo: la nota que no se pintaba, y las tarjetas que prometían de más
+
+Dos encargos en una rebanada porque son **la misma pantalla**: en ramas separadas,
+los dos tocaban `Monitoreo.tsx` y el choque estaba garantizado.
+
+## Parte A · La nota de «Cómo estoy»
+
+### La respuesta en una línea, que es lo que se preguntó primero
+
+**La nota sí se guarda. Se perdía en el cliente profesional.**
+
+El recorrido completo, comprobado:
+
+| Tramo | Estado |
+|---|---|
+| El paciente la escribe y la manda (`PanelBienestar.tsx:100-104`) | **Viajaba** |
+| La API la valida y la escribe (`routes/bienestar.ts:200-226`) | **Se guardaba** |
+| La columna `registro_bienestar.nota`, `text` con tope de 500 (migración **029**) | **Existía** |
+| `GET /api/rpm/pacientes/:id` la devuelve (`routes/rpm.ts:217` y `319-324`) | **Llegaba** |
+| El tipo de `Monitoreo.tsx:73` la declara | **Estaba tipada** |
+| El JSX de «Cómo dice que se encuentra» | **Nunca la pintaba** |
+
+Es decir: el dato recorría entero el camino y se tiraba en el último metro.
+
+### **¿Incluye migraciones? No.** Ni migraciones ni cambios de modelo.
+
+### Qué se hizo
+
+- **`components/rpm/PartesBienestar.tsx`**, nuevo: la lista de partes con fecha y
+  hora, ánimo, síntomas y **la nota completa**, el más reciente primero, con «ver
+  más» a partir de cinco.
+- **Un componente y no dos copias**: hace falta en Monitoreo y en la ficha, y lleva
+  reglas que no se pueden olvidar en una de las dos.
+- Los catálogos `ESTADO_BIENESTAR` y `SINTOMA` se mudaron ahí desde
+  `pages/Monitoreo.tsx`. Una página no es sitio del que importar.
+- **La hora**: la tabla tiene un parte por día (`uq_bienestar_dia`), así que `fecha`
+  no lleva hora. Viaja `updated_at`, que dice **cuándo quedó como quedó** — el
+  paciente puede corregir el parte del día, y esa es la hora que interesa.
+- **En la ficha**: el bloque «Cómo se ha sentido» entra en
+  `RegistrosPaciente.tsx`, que es la pestaña «Sus registros» y ya existía para «lo
+  que el paciente apuntó». **No se creó ninguna pantalla nueva**, y va **antes** del
+  diario y de las medidas: lo que el paciente escribe con sus palabras es por donde
+  conviene empezar a preparar la consulta.
+- **Sin duplicados, sin deduplicar**: `unique (paciente_id, fecha)` ya garantiza un
+  parte por día. Deduplicar en el cliente sería fingir que resolvemos un problema
+  que la base impide.
+
+### El texto es texto
+
+Se pinta por interpolación de React, que escapa por su cuenta; `whitespace-pre-wrap`
+conserva los saltos de línea y `break-words` evita que una palabra larguísima rompa
+la columna. **Comprobado midiendo el DOM**, no leyendo el código.
+
+## Parte B · Las tarjetas sin captura
+
+### El relevamiento, que se pidió antes de tocar nada
+
+**Las medidas corporales ya no se capturan.** La pantalla «Cuerpo» de la app del
+paciente desapareció en `c5ea730` (R58, ola 1) y hoy **ningún componente** llama a
+`guardarMedidasCorporales`: el cliente existe pero está muerto. Nada se borró —
+`registro_medida_corporal` (migración 030) sigue con sus datos y los cuatro
+endpoints de `routes/bienestar.ts:242-427` también.
+
+**El peso sí se sigue capturando**, en un único sitio: la tarjeta «Tu peso» de
+Inicio, condicionada al interruptor `mostrar_peso_inicio` de la migración 068.
+
+### Qué se hizo
+
+- **«Medidas que se toma en casa»**: se enseña **solo si hay medidas** en el
+  periodo. Decía «sin medidas en este periodo» a todo el mundo, para siempre,
+  prometiendo datos que nadie puede capturar. Cuando sí las hay, aparece **con un
+  aviso de que son historia**: «Las apuntó el paciente cuando su aplicación lo
+  permitía. Hoy ya no se capturan.» Sin ese aviso, la tarjeta invita a esperar
+  medidas nuevas que no van a llegar.
+- **«Peso en casa»**: se enseña si el módulo está encendido **o** si hay registros
+  en el periodo. Sin esto, la pantalla no podía distinguir «no se ha pesado» —que se
+  recuerda en consulta— de «no tiene dónde pesarse» —que se arregla encendiendo el
+  módulo—.
+
+**Un cambio de API, aditivo y sin migración**: `GET /api/rpm/pacientes/:id` devuelve
+ahora `modulos`, leído con el `obtenerModulosApp` que ya existía y ya resolvía
+alcance. Sin él, Monitoreo no tenía forma de saber si la captura está activa.
+
+**Sin huecos, y sin trabajo extra**: la rejilla es `grid gap-4 md:grid-cols-2` con
+las tarjetas como hermanas directas, **sin `col-span`, `row-span`, `auto-rows` ni
+`order`**. Al no renderizar una, las demás se recolocan solas. Lo único que dejaría
+hueco sería pintar la sección vacía — que es justo lo que ya no se hace.
+
+### Reglas de «Qué vigilar» que dependen de datos que ya no se capturan
+
+Se reportan y **no se cambian**, como se pidió:
+
+- **`peso`** lee `registro_metrica` con `tipo='peso'`: con `mostrar_peso_inicio`
+  apagado, la regla se queda **sin fuente de datos nueva**.
+- **`dias_sin_diario`** puede disparar por una pestaña que el propio profesional
+  apagó con `mostrar_diario`.
+- **Ninguna regla depende de las medidas corporales**: `registro_medida_corporal` no
+  aparece en `rpm/evaluar-alertas.ts`. No hay reglas huérfanas por ese lado.
+
+### Un segundo sitio que enseña medidas, y que el encargo no mencionaba
+
+«Medidas en casa» en `RegistrosPaciente.tsx`. **No se toca** —el encargo decía
+Monitoreo— pero le pasa exactamente lo mismo y queda dicho aquí.
+
+## Comprobación
+
+### `verificar:monitoreo` — en navegador
+
+```
+npm run verificar:monitoreo -w @nutrismart/web-professional
+```
+
+**168 comprobaciones, todas verdes**, en **WebKit y Chromium**, iPad en las dos
+orientaciones y celular de 390, con `hasTouch` y capturas. Monta la **pantalla
+entera** y entra al detalle pulsando la fila, como lo haría la nutricionista: el
+panel no se exporta, y exportarlo solo para la prueba sería cambiar el código que se
+publica para acomodar al arnés.
+
+**La nota**, midiendo el DOM:
+
+- Aparece, y **no contiene ningún elemento HTML**: el `<b>demasiado</b>` que escribió
+  el paciente se lee tal cual y en el HTML va **escapado**.
+- `white-space: pre-wrap` y el texto llega **con sus saltos**, no aplanado.
+- Tildes y signos de apertura intactos (`náuseas`, `¿Podríamos`).
+- Una palabra de 48 letras **no desborda ni recorta** la columna.
+- **Cinco al principio**, el más reciente primero, y el primero es el último que
+  apuntó el paciente. Con «ver más» aparecen los **siete**, **sin días repetidos**.
+- Los partes con nota **se distinguen**: uno entre los cinco visibles, dos al
+  desplegar.
+
+**Las tarjetas**, con cuatro escenarios:
+
+| Escenario | Qué se exige |
+|---|---|
+| Módulo encendido + medidas viejas | «Peso en casa» y «Medidas» están; sin huecos |
+| Sin módulo y sin registros | **Ninguna de las dos se pinta**; la rejilla se recoloca |
+| Módulo **apagado** pero con registros | «Peso en casa» **sí** se enseña: el dato existe |
+| Paciente sin nada | Ni «Medidas», ni una lista de bienestar inventada |
+
+### `verificar:bienestar-alcance` — contra la base real
+
+```
+npm run verificar:bienestar-alcance -w @nutrismart/api
+```
+
+**Verde.** Comprueba las **dos consultas nuevas** —la de Monitoreo y la de la
+ficha— insertando una nota de verdad en una transacción que **se deshace** al
+terminar: la base de desarrollo queda como estaba.
+
+Una comprobación de aislamiento que no encuentra datos pasa por vacuidad —«cero
+filas para el otro inquilino» es trivialmente cierto si tampoco hay filas para el
+propio—, así que se exige las dos cosas: que **sí** se lea desde su clínica, con la
+nota entera, y que **no** se lea ni una fila desde otra. Lo mismo pidiendo otro
+paciente de la misma clínica. Y que no exista ningún paciente con dos partes el
+mismo día.
+
+> Lo que este arnés **no** cubre: el 403/404 del HTTP. Eso lo resuelven
+> `resolverAlcance` y la comprobación de visibilidad del paciente, que estaban
+> antes de esta rebanada y **no se tocaron**. Lo nuevo es lo que se lee DENTRO de
+> ese handler, y es lo que se prueba.
+
+### Lo demás
+
+- `tsc --noEmit` y `build` de la API y de la app profesional: limpios.
+- `verificar:lab2`, `verificar:plan` y `verificar:calculadora` **siguen verdes**: el
+  arnés de Monitoreo sustituye `api/client` entero y había que comprobar que no se
+  llevara por delante a los vecinos.
